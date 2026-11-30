@@ -23,6 +23,7 @@ public class MainWindow : Window
     private readonly StackPanel eventSection=new() {Margin=new Thickness(0,14,0,0),Visibility=Visibility.Collapsed};
     private readonly StackPanel pmcs=new();
     private readonly StackPanel waiting=new();
+    private readonly Border loggingGuide = CreateLoggingGuide();
     private readonly Grid raidColumns=new();
     private readonly ScrollViewer monitorScroll=new() {VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};
     private readonly Border updateBanner=new() {Visibility=Visibility.Collapsed,Background=Theme.Soft,BorderBrush=Theme.Green,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(3),Padding=new Thickness(12,8,8,8),Margin=new Thickness(0,6,0,0)};
@@ -75,7 +76,7 @@ public class MainWindow : Window
             timer.Start();await Tick();FitWindowToContent();
         };
         if(string.IsNullOrWhiteSpace(settings.GamePath))OpenSettings(true);
-        else Render(DisplayRaid(reader.Current));
+        else Render(DisplayRaid(reader.Current), Paths.LoggingReady(settings.GamePath));
         Closing+=(s,e)=>
         {
             if(exitRequested)return;
@@ -203,9 +204,47 @@ public class MainWindow : Window
         var body = new Grid { Margin = new Thickness(0, 12, 0, 6) };
         body.Children.Add(raidColumns);
         body.Children.Add(waiting);
+        body.Children.Add(loggingGuide);
         monitorScroll.Content = body;
         root.Children.Add(monitorScroll);
         return root;
+    }
+
+    internal static Border CreateLoggingGuide()
+    {
+        var title = CompactLabel(I18n.T("AI 상세 로그를 켜 주세요", "请启用 AI 详细日志"), 27, Theme.Amber);
+        System.Windows.Automation.AutomationProperties.SetHeadingLevel(title, System.Windows.Automation.AutomationHeadingLevel.Level1);
+        var content = new StackPanel();
+        content.Children.Add(title);
+        content.Children.Add(Theme.Label(I18n.T("보스와 AI의 상태를 표시하려면 상세 로그가 필요합니다.",
+            "显示首领和 AI 的状态需要详细日志。"), 16));
+        var steps = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        string[] instructions =
+        [
+            I18n.T("타르코프를 완전히 종료하세요.", "请完全退出塔科夫。"),
+            I18n.T("모니터의 설정 → 로그 설정 자동 적용을 누르세요.", "在监视器中选择「设置」→「自动应用日志设置」。"),
+            I18n.T("적용이 완료되면 타르코프를 다시 실행하세요.", "应用完成后，重新启动塔科夫。")
+        ];
+        for (int i = 0; i < instructions.Length; i++)
+        {
+            var step = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+            var number = CompactLabel($"{i + 1}.", 17, Theme.Amber);
+            number.Width = 30;
+            step.Children.Add(number);
+            step.Children.Add(CompactLabel(instructions[i], 17));
+            steps.Children.Add(step);
+        }
+        content.Children.Add(steps);
+        return new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Background = Theme.Card,
+            BorderBrush = Theme.Amber,
+            BorderThickness = new Thickness(4, 1, 1, 1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(22, 15, 20, 13),
+            Child = content
+        };
     }
 
     private DockPanel CreateMonitorFooter()
@@ -536,7 +575,8 @@ public class MainWindow : Window
                 if(!settings.CheckForUpdates)updateBanner.Visibility=Visibility.Collapsed;
                 else {nextUpdateCheckUtc=DateTime.MinValue;_ = CheckForUpdates();}
             }
-            settingsView=null;ReturnToMonitor();Render(DisplayRaid(reader.Current));
+            settingsView=null;ReturnToMonitor();
+            Render(DisplayRaid(reader.Current), settings.GamePath == "" || Paths.LoggingReady(settings.GamePath));
         };
     }
     private void ReturnToMonitor(){subpage=false;page.Content=monitor;Title="Tarkov Boss Monitor";Topmost=settings.AlwaysOnTop;FitWindowToContent();}
@@ -547,10 +587,14 @@ public class MainWindow : Window
         busy=true;
         try
         {
+            bool loggingReady = Paths.LoggingReady(settings.GamePath);
+            if (!loggingReady && loggingGuide.Visibility != Visibility.Visible)
+                Render(DisplayRaid(reader.Current), loggingReady);
+
             if(DateTime.Now-lastConfig>TimeSpan.FromSeconds(30))
             {
                 lastConfig=DateTime.Now;
-                bool mismatch=!Paths.LoggingReady(settings.GamePath);
+                bool mismatch = !loggingReady;
                 try {var machine=Maintenance.State();mismatch|=machine.PendingTrace || !machine.GameRoot.Equals(settings.GamePath,StringComparison.OrdinalIgnoreCase);}catch{mismatch=true;}
                 if(mismatch && !Product.GameRunning() && retryRoot!=settings.GamePath)
                 {
@@ -558,13 +602,14 @@ public class MainWindow : Window
                     int code=await Helpers.Elevated("configure",settings.GamePath);
                     configuring=false;
                     if(code!=0)retryRoot=settings.GamePath;
+                    loggingReady = Paths.LoggingReady(settings.GamePath);
                 }
             }
             await Task.Run(()=>reader.Poll(settings.GamePath,settings));
             if(closed)return;
             var current=DisplayRaid(reader.Current);
-            SetStatus(Paths.LoggingReady(settings.GamePath)?"":I18n.T("로그 설정 확인 필요","需要检查日志设置"));
-            Render(current);
+            SetStatus("");
+            Render(current, loggingReady);
             NotifyBosses(current);
         }
         catch(System.ComponentModel.Win32Exception){configuring=false;retryRoot=settings.GamePath;SetStatus(I18n.T("설정 적용 취소됨","已取消应用设置"));}
@@ -608,14 +653,29 @@ public class MainWindow : Window
         playerKills.Text=hasRaid?raid.PlayerKills.ToString():"";
         killsBadge.Visibility=hasRaid?Visibility.Visible:Visibility.Collapsed;
     }
-    private void Render(RaidState raid)
+    private void Render(RaidState raid, bool loggingReady)
     {
+        // Kill counts can change without changes to any tracked enemy card.
+        RenderRaidHeader(raid);
+        if (!loggingReady)
+        {
+            if (loggingGuide.Visibility != Visibility.Visible)
+            {
+                cardChanges = null;
+                rendering = "";
+                raidColumns.Visibility = Visibility.Collapsed;
+                waiting.Visibility = Visibility.Collapsed;
+                loggingGuide.Visibility = Visibility.Visible;
+                FitWindowToContent();
+            }
+            return;
+        }
+
+        loggingGuide.Visibility = Visibility.Collapsed;
         if (raid.Ended || raid.Map == "")
             cardChanges = null;
         else
             (cardChanges ??= new()).Observe(raid, DateTimeOffset.UtcNow);
-        // Kill counts can change without changes to any tracked enemy card.
-        RenderRaidHeader(raid);
         var filter=settings.Filter(raid.Map);
         var roles=filter.Mode=="selected"?filter.Roles:raid.Bosses.Keys.ToList();
         if(filter.Mode=="off"||raid.Map=="")roles=[];

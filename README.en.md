@@ -31,6 +31,8 @@ A Windows x64 app that detects boss spawns in official PvE raids running locally
 
 The installer is not code-signed, so Windows SmartScreen may display a warning.
 
+The installer and **Settings → Game connection** detect both BSG Launcher and Steam installations. If both editions are installed, choose the folder you want to monitor from the list.
+
 ## Screenshot
 
 <img src="./screenshot_2.en.png" alt="Tarkov Boss Monitor boss, event, and AI monitoring screen" width="600">
@@ -39,7 +41,7 @@ The installer is not code-signed, so Windows SmartScreen may display a warning.
 
 To obtain detailed AI spawn logs, Tarkov Boss Monitor changes the `aiData` log level in `Logging.config`. BSG Launcher may therefore identify this file as modified and display a **game repair required** warning.
 
-If the warning appears, let the launcher finish repairing the game, exit the game completely, reopen Tarkov Boss Monitor and reapply the logging settings, and then restart the game. Repeat these steps whenever a game update or integrity check restores `Logging.config` to the original version.
+If the warning appears, let the launcher finish repairing the game. If a repair, game update, or integrity check resets the logging settings, follow the monitor's **Enable detailed AI logging** guide. Exit Tarkov completely, go to **Settings → Apply logging settings automatically** in the monitor, and relaunch Tarkov after setup finishes.
 
 ## Uninstall
 

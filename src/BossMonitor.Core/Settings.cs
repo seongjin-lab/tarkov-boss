@@ -294,6 +294,9 @@ public static class Paths
         if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException(I18n.T("링크 파일은 처리하지 않습니다.", "不会处理链接文件。"));
     }
     public static List<string> Discover(string saved = "")
+        => Discover(saved, SteamInstallations.ClientRoots());
+
+    internal static List<string> Discover(string saved, IEnumerable<string?> steamClientRoots)
     {
         var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(string? path)
@@ -350,6 +353,8 @@ public static class Paths
         }
         foreach (var drive in DriveInfo.GetDrives().Where(d=>d.DriveType == DriveType.Fixed && d.IsReady))
         foreach (string relative in new[] { @"Battlestate Games\Escape from Tarkov", @"Games\Escape from Tarkov", @"Escape from Tarkov", @"Program Files\Escape from Tarkov", @"Program Files (x86)\Escape from Tarkov" }) Add(Path.Combine(drive.RootDirectory.FullName, relative));
+        foreach (string path in SteamInstallations.FindGameFolders(steamClientRoots))
+            Add(path);
         return candidates.Where(p=>File.Exists(Path.Combine(p, "EscapeFromTarkov.exe"))).OrderBy(p=>p.Equals(saved,StringComparison.OrdinalIgnoreCase)?0:1).ThenBy(p=>p).ToList();
     }
     public static string TraceStatus(string root)

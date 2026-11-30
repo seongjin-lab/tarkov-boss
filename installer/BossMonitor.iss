@@ -1,4 +1,4 @@
-#define AppVersion "1.1.0"
+#define AppVersion "1.1.1"
 
 [Setup]
 AppId={{3B92D97F-CBF0-4938-9687-B86AF284864F}
@@ -180,9 +180,11 @@ begin
         if Trim(Candidates[I]) <> '' then
           GameCandidates.Items.Add(Candidates[I]);
       if GameCandidates.Items.Count > 0 then begin
-        GameCandidates.ItemIndex := 0;
-        if Trim(GamePage.Values[0]) = '' then
+        if Trim(GamePage.Values[0]) = '' then begin
+          GameCandidates.ItemIndex := 0;
           GamePage.Values[0] := GameCandidates.Items[0];
+        end else
+          GameCandidates.ItemIndex := GameCandidates.Items.IndexOf(GamePage.Values[0]);
       end;
     end;
   end;

@@ -63,10 +63,15 @@ public class SettingsView : UserControl
     }
     private async Task Discover()
     {
-        string current=path.Text;setupStatus.Text=I18n.T("설치 경로 탐색 중…","正在查找安装路径…");
-        var found=await Task.Run(()=>Paths.Discover(current));
-        path.ItemsSource=found;
-        if(current!="")path.Text=current;else if(found.Count>0)path.Text=found[0];
+        string previous = path.Text;
+        setupStatus.Text=I18n.T("설치 경로 탐색 중…","正在查找安装路径…");
+        var found = await Task.Run(() => Paths.Discover(previous));
+        string current = path.Text;
+        path.ItemsSource = found;
+        path.SelectedItem = current == "" ? found.FirstOrDefault() :
+            found.FirstOrDefault(candidate => candidate.Equals(current, StringComparison.OrdinalIgnoreCase));
+        if (path.SelectedItem == null)
+            path.Text = current;
         setupStatus.Text=found.Count==0?I18n.T("자동 탐색 결과가 없습니다. 폴더를 선택하거나 경로를 입력해 주세요.","未自动找到安装路径。请选择文件夹或输入路径。"): $"{I18n.T("설치 후보", "候选安装路径")} {found.Count} · {(found.Count>1?I18n.T("사용할 설치 경로를 선택하세요.","请选择要使用的安装路径。"):Paths.TraceStatus(path.Text))}";
     }
     private void RefreshMaps(string selected)
@@ -104,15 +109,22 @@ public class SettingsView : UserControl
         if(currentMap.Equals("factory4_day",StringComparison.OrdinalIgnoreCase))
             Settings.Maps["factory4_night"]=new(){Mode=filter.Mode,Roles=filter.Roles.ToList()};
     }
-    private async Task<bool> ApplyTrace()
+    private async Task<bool> ApplyTrace(bool registerPath = false)
     {
         if(applying)return false;
         try
         {
             string root=Paths.ValidateGame(path.Text);
-            if(Product.GameRunning()){setupStatus.Text=I18n.T("게임 실행 중입니다. 설정 저장 후 게임을 종료하면 자동 적용합니다.","游戏正在运行。保存设置并退出游戏后将自动应用。");return true;}
+            if (!registerPath && Product.GameRunning())
+            {
+                setupStatus.Text=I18n.T("게임 실행 중입니다. 설정 저장 후 게임을 종료하면 자동 적용합니다.","游戏正在运行。保存设置并退出游戏后将自动应用。");
+                return true;
+            }
             applying=true;save.IsEnabled=false;setupStatus.Text=I18n.T("로그 설정 자동 적용 및 정리 경로 등록 중…","正在自动应用日志设置并注册清理路径…");
-            int code=await Helpers.Elevated("configure",root);
+            // Register a changed folder even during play so app startup uses the chosen installation.
+            int code = await Helpers.Elevated(registerPath ? "configure-install" : "configure", root);
+            if (registerPath && code == 2)
+                return true;
             if(code!=0){setupStatus.Text=I18n.T("설정을 적용하지 못했습니다. 오류 안내를 확인해 주세요.","无法应用设置，请查看错误提示。");return false;}
             path.Text=root;setupStatus.Text=I18n.T("Trace 설정 완료 · 게임을 실행하거나 다시 실행해 주세요.","Trace 设置完成 · 请启动或重新启动游戏。");await RefreshStatus();return true;
         }
@@ -125,9 +137,10 @@ public class SettingsView : UserControl
         try
         {
             string root=Paths.ValidateGame(path.Text);CaptureFilter();
-            bool needed=!Paths.LoggingReady(root);
-            try{needed|=!Maintenance.State().GameRoot.Equals(root,StringComparison.OrdinalIgnoreCase);}catch{needed=true;}
-            if(needed && !await ApplyTrace())return;
+            bool registerPath;
+            try { registerPath = !Maintenance.State().GameRoot.Equals(root, StringComparison.OrdinalIgnoreCase); }
+            catch { registerPath = true; }
+            if ((registerPath || !Paths.LoggingReady(root)) && !await ApplyTrace(registerPath)) return;
             Settings.GamePath=root;Settings.AlwaysOnTop=top.IsChecked==true;Settings.CloseToTray=closeToTray.IsChecked==true;Settings.CheckForUpdates=updates.IsChecked==true;Settings.Save();Completed?.Invoke(true);
         }
         catch(Exception ex){setupStatus.Text=ex.Message;}

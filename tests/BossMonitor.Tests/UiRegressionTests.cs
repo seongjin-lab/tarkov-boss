@@ -535,6 +535,64 @@ public class UiRegressionTests
         });
     }
 
+    [Theory]
+    [InlineData("ko-KR", "AI 상세 로그를 켜 주세요", "타르코프를 완전히 종료하세요.")]
+    [InlineData("en-US", "Enable detailed AI logging", "Exit Tarkov completely.")]
+    [InlineData("zh-CN", "请启用 AI 详细日志", "请完全退出塔科夫。")]
+    public void LoggingGuideReplacesTheRaidBodyUntilLoggingIsReady(string language, string title, string exitStep)
+    {
+        OnStaThread(() =>
+        {
+            string? previous = Environment.GetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE");
+            try
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
+                var (window, ai) = CreateRenderer("laboratory", "all");
+                var columns = Field<Grid>(window, "raidColumns");
+                var waiting = Field<StackPanel>(window, "waiting");
+                var loggingGuide = Field<Border>(window, "loggingGuide");
+                var raid = new RaidState { Map = "laboratory", Key = "logging-guide", PlayerKills = 3 };
+                Render(window, raid);
+                var originalCard = Assert.IsType<Border>(ai.Children[0]);
+                Assert.Equal(Visibility.Visible, columns.Visibility);
+
+                Render(window, raid, loggingReady: false);
+                Assert.Equal(Visibility.Collapsed, columns.Visibility);
+                Assert.Equal(Visibility.Collapsed, waiting.Visibility);
+                Assert.Equal(Visibility.Visible, loggingGuide.Visibility);
+                Assert.Contains(title, Text(loggingGuide));
+                Assert.Contains(exitStep, Text(loggingGuide));
+                Assert.Equal(Catalog.MapName(raid.Map), Field<TextBlock>(window, "map").Text);
+                Assert.Equal("3", Field<TextBlock>(window, "playerKills").Text);
+                Assert.DoesNotContain(raid.Key, Text(loggingGuide));
+
+                raid.Ended = true;
+                Render(window, raid, loggingReady: false);
+                Assert.Equal(Visibility.Visible, loggingGuide.Visibility);
+                Assert.Equal(Visibility.Collapsed, columns.Visibility);
+                Assert.Equal(I18n.T("종료된 레이드", "已结束战局"), Field<TextBlock>(window, "raidLabel").Text);
+
+                raid.Ended = false;
+                Render(window, raid);
+                Assert.Equal(Visibility.Collapsed, loggingGuide.Visibility);
+                Assert.Equal(Visibility.Visible, columns.Visibility);
+                Assert.NotSame(originalCard, ai.Children[0]);
+
+                var idle = new RaidState();
+                Render(window, idle, loggingReady: false);
+                Assert.Equal(Visibility.Visible, loggingGuide.Visibility);
+                Assert.Equal(Visibility.Collapsed, waiting.Visibility);
+                Render(window, idle);
+                Assert.Equal(Visibility.Collapsed, loggingGuide.Visibility);
+                Assert.Equal(Visibility.Visible, waiting.Visibility);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", previous);
+            }
+        });
+    }
+
     [Fact]
     public void WaitingCardAnimatesTheRadarSweepAndDotWhileVisible()
     {
@@ -679,6 +737,7 @@ public class UiRegressionTests
         settings.Maps[map] = new() { Mode = filter };
         Set("settings", settings); Set("pmcs", panel); Set("bosses", new StackPanel());
         Set("waiting", new StackPanel()); Set("raidColumns", new Grid());
+        Set("loggingGuide", MainWindow.CreateLoggingGuide());
         Set("eventMobs", new StackPanel()); Set("eventSection", new StackPanel());
         Set("map", new TextBlock()); Set("raidLabel", new TextBlock());
         Set("playerKillsCaption", new TextBlock()); Set("playerKills", new TextBlock()); Set("killsBadge", new Border());
@@ -691,8 +750,8 @@ public class UiRegressionTests
     private static T Field<T>(MainWindow window, string name)
         => (T)typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
 
-    private static void Render(MainWindow window, RaidState raid)
-        => typeof(MainWindow).GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(window, [raid]);
+    private static void Render(MainWindow window, RaidState raid, bool loggingReady = true)
+        => typeof(MainWindow).GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(window, [raid, loggingReady]);
 
     private static IEnumerable<string> Text(UIElement element)
     {
