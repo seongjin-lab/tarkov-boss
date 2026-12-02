@@ -1,10 +1,12 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using BossMonitor.Core;
 using Xunit;
 
@@ -14,6 +16,35 @@ namespace BossMonitor.Tests;
 
 public class UiRegressionTests
 {
+    [Fact]
+    public void MonitorUsesSoftwareRenderingAndLetsFatalRenderErrorsLeaveTheDispatcher()
+    {
+        OnStaThread(() =>
+        {
+            var previousMode = RenderOptions.ProcessRenderMode;
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            try
+            {
+                Program.ConfigureWpf(dispatcher);
+                Assert.Equal(RenderMode.SoftwareOnly, RenderOptions.ProcessRenderMode);
+
+                var renderFailure = new COMException("Simulated WPF render failure", unchecked((int)0x88980406));
+                bool reported = false;
+                dispatcher.UnhandledException += (_, e) => reported = ReferenceEquals(e.Exception, renderFailure);
+                new DispatcherSynchronizationContext(dispatcher).Post(_ => throw renderFailure, null);
+                dispatcher.BeginInvokeShutdown(DispatcherPriority.ApplicationIdle);
+
+                Assert.Same(renderFailure, Assert.Throws<COMException>(Dispatcher.Run));
+                Assert.True(reported);
+            }
+            finally
+            {
+                dispatcher.InvokeShutdown();
+                RenderOptions.ProcessRenderMode = previousMode;
+            }
+        });
+    }
+
     [Theory]
     [InlineData("ko-KR")]
     [InlineData("en-US")]

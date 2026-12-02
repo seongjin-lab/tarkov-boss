@@ -117,6 +117,7 @@ public static class I18n
         ["트레이로 숨겼습니다. 보스 감시는 계속됩니다."]="Hidden to the tray. Boss monitoring continues.",
         ["트레이로 숨겼습니다. 창을 다시 열어 게임 연결 설정을 완료해 주세요."]="Hidden to the tray. Reopen the window to finish the game connection setup.",
         ["폴더 선택"]="Select folder", ["프로그램을 시작하지 못했습니다."]="Could not start the app.", ["프로세스를 시작하지 못했습니다."]="Could not start the process.",
+        ["화면을 표시하지 못해 프로그램을 종료합니다."]="The monitor could not render its window and will close.",
         ["항상 위에 표시"]="Always on top", ["현재 레이드"]="Current raid", ["확인 불가"]="Unknown", ["활성화 개체"]="Active instances",
         ["AI 상세 로그 대기 · 로컬 PvE 지원"]="Waiting for detailed AI logs · Local PvE supported",
         ["EscapeFromTarkov.exe가 있는 게임 폴더를 선택해 주세요."]="Select the game folder containing EscapeFromTarkov.exe.",

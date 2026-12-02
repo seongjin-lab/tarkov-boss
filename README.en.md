@@ -43,6 +43,10 @@ To obtain detailed AI spawn logs, Tarkov Boss Monitor changes the `aiData` log l
 
 If the warning appears, let the launcher finish repairing the game. If a repair, game update, or integrity check resets the logging settings, follow the monitor's **Enable detailed AI logging** guide. Exit Tarkov completely, go to **Settings → Apply logging settings automatically** in the monitor, and relaunch Tarkov after setup finishes.
 
+## Monitor rendering errors
+
+The monitor uses software rendering to reduce display freezes while the game is running. If the monitor closes after a rendering error, it saves the error log to `%LOCALAPPDATA%\TarkovBossMonitor\render-error.txt`.
+
 ## Uninstall
 
 Exit Escape from Tarkov completely, then select **Uninstall Tarkov Boss Monitor** from the Start menu or remove Tarkov Boss Monitor from **Windows Settings → Apps → Installed apps**.

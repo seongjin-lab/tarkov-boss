@@ -1,4 +1,6 @@
 using System.IO.MemoryMappedFiles;
+using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace BossMonitor;
 internal static class Program
@@ -6,6 +8,7 @@ internal static class Program
     private const string SingletonName=@"Local\TarkovBossMonitor-GUI";
     private const string ActivationEventName=@"Local\TarkovBossMonitor-Activate";
     private const string ActivationOwnerName=@"Local\TarkovBossMonitor-ActivationOwner";
+    private const int RenderThreadFailure = unchecked((int)0x88980406);
 
     [STAThread] private static void Main()
     {
@@ -21,8 +24,8 @@ internal static class Program
         }
         using var activationEvent=new EventWaitHandle(false,EventResetMode.AutoReset,ActivationEventName);
         try { File.Delete(Path.Combine(Product.UserDir,"history.json")); } catch { }
+        ConfigureWpf(Dispatcher.CurrentDispatcher);
         var app=new Application {ShutdownMode=ShutdownMode.OnMainWindowClose};
-        app.DispatcherUnhandledException+=(s,e)=>{e.Handled=true;MessageBox.Show(e.Exception.Message,I18n.T("작업을 완료하지 못했습니다.","无法完成操作。"));};
         Theme.Apply(app);
         var window=new MainWindow();
         var activationRegistration=ThreadPool.RegisterWaitForSingleObject(activationEvent,(_,timedOut)=>
@@ -35,12 +38,37 @@ internal static class Program
         }
         catch(Exception ex)
         {
-            string log=Path.Combine(Product.UserDir,"startup-error.txt");
+            bool renderFailure = IsRenderThreadFailure(ex);
+            string log=Path.Combine(Product.UserDir, renderFailure ? "render-error.txt" : "startup-error.txt");
             bool recorded=false;
             try{Directory.CreateDirectory(Product.UserDir);File.WriteAllText(log,$"{DateTime.Now:O}\n{ex}");recorded=true;}catch{}
-            Forms.MessageBox.Show($"{I18n.T("프로그램을 시작하지 못했습니다.","无法启动程序。")}\n{ex.Message}"+(recorded?$"\n\n{I18n.T("오류 기록", "错误记录")}: {log}":""),I18n.T("Tarkov Boss Monitor 시작 오류","Tarkov Boss Monitor 启动错误"),Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Error);
+            string message = renderFailure
+                ? I18n.T("화면을 표시하지 못해 프로그램을 종료합니다.", "无法显示界面，程序将退出。")
+                : I18n.T("프로그램을 시작하지 못했습니다.", "无法启动程序。");
+            string title = renderFailure ? "Tarkov Boss Monitor" : I18n.T("Tarkov Boss Monitor 시작 오류", "Tarkov Boss Monitor 启动错误");
+            string logDetails = recorded ? $"\n\n{I18n.T("오류 기록", "错误记录")}: {log}" : "";
+            Forms.MessageBox.Show($"{message}\n{ex.Message}{logDetails}", title, Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Error);
+            if (renderFailure)
+                Environment.ExitCode = 1;
         }
     }
+
+    internal static void ConfigureWpf(Dispatcher dispatcher)
+    {
+        // Avoid the WPF hardware rendering path before any monitor window is created.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        dispatcher.UnhandledException += (_, e) =>
+        {
+            // A failed render thread cannot draw a WPF error dialog. Let the top-level handler report it.
+            if (IsRenderThreadFailure(e.Exception))
+                return;
+
+            e.Handled = true;
+            MessageBox.Show(e.Exception.Message, I18n.T("작업을 완료하지 못했습니다.", "无法完成操作。"));
+        };
+    }
+
+    internal static bool IsRenderThreadFailure(Exception exception) => exception.HResult == RenderThreadFailure;
 
     private static void ActivateExistingInstance()
     {

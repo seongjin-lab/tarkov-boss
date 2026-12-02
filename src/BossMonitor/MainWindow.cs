@@ -613,7 +613,11 @@ public class MainWindow : Window
             NotifyBosses(current);
         }
         catch(System.ComponentModel.Win32Exception){configuring=false;retryRoot=settings.GamePath;SetStatus(I18n.T("설정 적용 취소됨","已取消应用设置"));}
-        catch(Exception ex){configuring=false;SetStatus(I18n.T("감시 오류: ","监控错误：")+ex.Message);}
+        catch (Exception ex) when (!Program.IsRenderThreadFailure(ex))
+        {
+            configuring = false;
+            SetStatus(I18n.T("감시 오류: ", "监控错误：") + ex.Message);
+        }
         finally {busy=false;}
     }
     private async Task CheckForUpdates()
