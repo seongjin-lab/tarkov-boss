@@ -23,6 +23,36 @@ public class InstallationDiscoveryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void SteamBuildInstallIsDiscoveredWithoutASavedGamePath(bool useManifest)
+    {
+        using var fixture = new LogFixture();
+        string steam = Path.Combine(fixture.Root, "Program Files (x86)", "Steam");
+        string steamApps = Path.Combine(steam, "steamapps");
+        string folder = useManifest ? "Tarkov Steam Folder" : "Escape from Tarkov";
+        string gameRoot = Path.Combine(steamApps, "common", folder);
+        string build = CreateGame(Path.Combine(gameRoot, "build"));
+        File.WriteAllText(Path.Combine(build, "Logging.config"), """{"rules":[]}""");
+        Directory.CreateDirectory(Path.Combine(build, "Logs"));
+
+        if (useManifest)
+        {
+            File.WriteAllText(Path.Combine(steamApps, "appmanifest_3932890.acf"), $$"""
+                "AppState"
+                {
+                    "installdir" "{{folder}}"
+                }
+                """);
+        }
+
+        var candidates = Paths.Discover("", [steam]);
+
+        Assert.Single(candidates, path => path == build);
+        Assert.DoesNotContain(gameRoot, candidates);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void AdditionalSteamLibraryUsesItsManifestAndSkipsAnUninstalledGame(bool legacy)
     {
         using var fixture = new LogFixture();

@@ -31,7 +31,7 @@ A Windows x64 app that detects boss spawns in official PvE raids running locally
 
 The installer is not code-signed, so Windows SmartScreen may display a warning.
 
-The installer and **Settings → Game connection** detect both BSG Launcher and Steam installations. If both editions are installed, choose the folder you want to monitor from the list.
+The installer and **Settings → Game connection** detect both BSG Launcher and Steam installations. When the Steam executable is in a `build` subfolder, they detect that folder. If both editions are installed, choose the folder you want to monitor from the list.
 
 ## Screenshot
 

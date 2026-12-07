@@ -47,17 +47,24 @@ internal static class SteamInstallations
             string steamApps = Path.Combine(library, "steamapps");
             string common = Path.Combine(steamApps, "common");
             string folder = InstallDir.Match(ReadMetadata(Path.Combine(steamApps, ManifestName))).Groups[1].Value;
+            string? gameFolder = null;
             if (folder.Length > 0 && folder is not ("." or "..") && folder.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
-            {
-                string path = Path.Combine(common, folder);
-                if (File.Exists(Path.Combine(path, "EscapeFromTarkov.exe")))
-                {
-                    yield return path;
-                    continue;
-                }
-            }
-            yield return Path.Combine(common, DefaultGameFolder);
+                gameFolder = FindExecutableFolder(Path.Combine(common, folder));
+
+            gameFolder ??= FindExecutableFolder(Path.Combine(common, DefaultGameFolder));
+            if (gameFolder != null)
+                yield return gameFolder;
         }
+    }
+
+    private static string? FindExecutableFolder(string installFolder)
+    {
+        const string executable = "EscapeFromTarkov.exe";
+        if (File.Exists(Path.Combine(installFolder, executable)))
+            return installFolder;
+
+        string buildFolder = Path.Combine(installFolder, "build");
+        return File.Exists(Path.Combine(buildFolder, executable)) ? buildFolder : null;
     }
 
     private static string? LocalLibrary(string? path)
