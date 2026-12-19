@@ -4,6 +4,8 @@
 
 A Windows x64 app that detects boss spawns in official PvE raids running locally on your PC.
 
+<img src="./screenshot_2.en.png" alt="Tarkov Boss Monitor boss, event, and AI monitoring screen" width="600">
+
 ## When it is useful
 
 - **Interchange Killa runs**: Check whether Killa is planned to spawn and actually activates. Once confirmed, use his initial zone to narrow your search.
@@ -13,17 +15,11 @@ A Windows x64 app that detects boss spawns in official PvE raids running locally
 
 ## Features
 
-- Detects the current map from raid logs
-- While waiting for the next raid, the status dot blinks and the sweep line rotates inside the radar icon when Windows animation effects are enabled.
-- Switch between Dark, Light, and System in the top bar. System follows the Windows app mode by default. Cards use role-specific pixel art.
-- Shows activated, estimated-alive, and confirmed-dead Rogue and Raider counts
-- Shows separate Halloween-themed cards for infected and infected Tagilla in the Events section, including infected Tagilla's spawn chance, spawn decision, and life state after activation
-- Lets you choose bosses to monitor for each map
-- Shows combined estimated-alive and confirmed-dead counts for BEAR and USEC in one AI PMC card
-- Includes Impossible PMCs in the estimated survivor count, highlights a positive count, and shows zero in smaller text
-- Continuously estimates the Woods BTR's current stop and travel segment from log signals
-- Supports installation while the game is running
-- Cleans old game logs safely with a Windows scheduled task
+- Automatically detects the current map from raid logs
+- Lets you choose bosses for each map and check whether their spawns are planned or confirmed
+- Shows the initial zone and coordinates of each confirmed boss
+- Shows estimated survivors and confirmed deaths for AI PMCs (BEAR and USEC combined), Scavs, Rogues, and Raiders
+- Estimates the BTR's current stop and travel segment on Woods
 
 ## Download
 
@@ -32,10 +28,6 @@ A Windows x64 app that detects boss spawns in official PvE raids running locally
 The installer is not code-signed, so Windows SmartScreen may display a warning.
 
 The installer and **Settings → Game connection** detect both BSG Launcher and Steam installations. When the Steam executable is in a `build` subfolder, they detect that folder. If both editions are installed, choose the folder you want to monitor from the list.
-
-## Screenshot
-
-<img src="./screenshot_2.en.png" alt="Tarkov Boss Monitor boss, event, and AI monitoring screen" width="600">
 
 ## Launcher repair warning
 
