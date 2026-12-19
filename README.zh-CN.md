@@ -4,7 +4,7 @@
 
 用于确认《逃离塔科夫》官方 PvE 在本机运行的战局中首领刷新的 Windows x64 应用。
 
-<img src="./screenshot_2.zh-CN.png" alt="Tarkov Boss Monitor 首领、活动与 AI 监控界面" width="600">
+<img src="./screenshot_2.zh-CN.png" alt="Tarkov Boss Monitor 首领与 AI 监控界面" width="600">
 
 ## 适用场景
 

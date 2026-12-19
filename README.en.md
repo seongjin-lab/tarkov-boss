@@ -4,7 +4,7 @@
 
 A Windows x64 app that detects boss spawns in official PvE raids running locally on your PC.
 
-<img src="./screenshot_2.en.png" alt="Tarkov Boss Monitor boss, event, and AI monitoring screen" width="600">
+<img src="./screenshot_2.en.png" alt="Tarkov Boss Monitor boss and AI monitoring screen" width="600">
 
 ## When it is useful
 

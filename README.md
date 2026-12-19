@@ -4,7 +4,7 @@
 
 타르코프 공식 PvE를 로컬로 실행한 레이드에서 보스 출현을 확인하는 Windows x64 앱입니다.
 
-<img src="./screenshot_2.png" alt="Tarkov Boss Monitor 보스·이벤트·AI 모니터링 화면" width="600">
+<img src="./screenshot_2.png" alt="Tarkov Boss Monitor 보스·AI 모니터링 화면" width="600">
 
 ## 이런 상황에 유용합니다
 
