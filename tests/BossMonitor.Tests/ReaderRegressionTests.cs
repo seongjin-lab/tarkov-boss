@@ -6,6 +6,172 @@ namespace BossMonitor.Tests;
 public class ReaderRegressionTests
 {
     [Theory]
+    [InlineData(true, "Planned")]
+    [InlineData(false, "NotPlanned")]
+    public void SantaDecisionAndBlockDoNotCreateLifeInstances(bool planned, string expected)
+    {
+        using var f = new LogFixture();
+        f.Start("Shoreline");
+        f.Append("09:00:01.000", "Load data internal:normal gifter");
+        f.Append("09:00:01.001", "BOSS_WAVE info: BossName: gifter, BossChance: 100, BossZone: ");
+        f.Poll();
+        Assert.Null(f.Reader.Current.Gifter);
+        f.Append("09:00:02.000", $"Init Boss wave:gifter ShallSpawn:{planned} BossChance:100");
+        f.Poll();
+        var santa = Assert.IsType<BossState>(f.Reader.Current.Gifter);
+        Assert.Equal(expected, santa.Status);
+        Assert.Empty(santa.LifeInstances);
+        Assert.Empty(f.Reader.Current.Bosses);
+        f.Append("09:00:03.000", "Bot role:gifter not spawned cause blocked");
+        f.Poll();
+        Assert.Equal("Blocked", f.Reader.Current.Gifter!.Status);
+        Assert.Equal(100, f.Reader.Current.Gifter!.SpawnChance);
+        Assert.Null(f.Reader.Current.OtherBlockedRoles);
+    }
+
+    [Fact]
+    public void SantaActivationDeathAndRaidEndStaySeparateFromScavs()
+    {
+        using var f = new LogFixture();
+        f.Start("Shoreline");
+        f.Append("09:00:01.000", "Bot activate id:2 role:GIFTER profileId:santaA pos:(1, 2, 3)");
+        f.Append("09:00:01.001", "Bot activate id:2 role:gifter profileId:santaA pos:(1, 2, 3)");
+        f.Append("09:00:01.002", "Bot activate id:3 role:assault profileId:scavA pos:(4, 5, 6)");
+        f.Poll();
+        var santa = Assert.IsType<BossState>(f.Reader.Current.Gifter);
+        Assert.Single(santa.LifeInstances);
+        Assert.Null(santa.SpawnChance);
+        Assert.Equal("Confirmed", santa.Status);
+        f.Append("09:00:02.000", "Init Boss wave:gifter ShallSpawn:False BossChance:50");
+        f.Append("09:00:02.001", "Bot role:gifter not spawned cause blocked");
+        f.Append("09:00:03.000", "bot dispose:2");
+        f.Append("09:00:03.001", "BotDied pos:(7, 8, 9)");
+        f.Append("09:00:04.000", "Bot activate id:4 role:gifter profileId:santaB pos:(3, 2, 1)");
+        File.AppendAllText(f.Application, LogFixture.Line("09:00:05.000", "application|MatchingCompleted:0") +
+            LogFixture.Line("09:00:05.001", "application|RaidId:next, Count:0, Locations:Woods ->"));
+        f.Poll();
+        var raid = f.Reader.Raids[0];
+        santa = raid.Gifter!;
+        Assert.Equal("Confirmed", santa.Status);
+        Assert.Equal(new DateTime(2000, 1, 1, 9, 0, 1), santa.At);
+        Assert.Equal(2, santa.Count);
+        Assert.Equal("DeadConfirmed", santa.LifeInstances[0].LifeStatus);
+        Assert.Equal("DeathUnconfirmedAtEnd", santa.LifeInstances[1].LifeStatus);
+        Assert.Null(Assert.Single(raid.Scavs.LifeInstances).DiedAt);
+        Assert.Null(f.Reader.Current.Gifter);
+    }
+
+    [Fact]
+    public void KnightBlockCancelsTheGroupPlanButActivationsTakePriority()
+    {
+        using var f = new LogFixture();
+        f.Start("Shoreline");
+        f.Append("09:00:01.000", "Init Boss wave:bossKnight ShallSpawn:True BossChance:30");
+        f.Append("09:00:02.000", "bot role blocked:bossKnight");
+        f.Poll();
+        Assert.Equal("Planned", f.Reader.Current.Bosses["bossKnight"].Status);
+
+        f.Append("09:00:03.000", "Bot activate id:5 role:followerBirdEye profileId:bird");
+        f.Append("09:00:04.000", "Bot role:bossKnight not spawned cause blocked");
+        f.Poll();
+        var bosses = f.Reader.Current.Bosses;
+        foreach (string role in new[] { "bossKnight", "followerBigPipe" })
+        {
+            Assert.Equal("Blocked", bosses[role].Status);
+            Assert.Equal(30, bosses[role].SpawnChance);
+            Assert.Equal(new DateTime(2000, 1, 1, 9, 0, 4), bosses[role].At);
+            Assert.Empty(bosses[role].LifeInstances);
+        }
+        Assert.Equal("Confirmed", bosses["followerBirdEye"].Status);
+
+        f.Append("09:00:05.000", "Bot activate id:6 role:bossKnight profileId:knight");
+        f.Poll();
+        Assert.Equal("Confirmed", f.Reader.Current.Bosses["bossKnight"].Status);
+        Assert.Single(f.Reader.Current.Bosses["bossKnight"].LifeInstances);
+    }
+
+    [Fact]
+    public void ExplicitBlockOnlyAffectsTheNamedBossUntilANewPlan()
+    {
+        using var f = new LogFixture();
+        f.Start("Shoreline");
+        f.Append("09:00:01.000", "Init Boss wave:bossSanitar ShallSpawn:True BossChance:75");
+        f.Append("09:00:02.000", "Bot role:bossPartisan not spawned cause blocked");
+        f.Poll();
+        Assert.Equal("Blocked", f.Reader.Current.Bosses["bossPartisan"].Status);
+        Assert.Null(f.Reader.Current.Bosses["bossPartisan"].SpawnChance);
+        Assert.Equal("Planned", f.Reader.Current.Bosses["bossSanitar"].Status);
+
+        f.Append("09:00:03.000", "Init Boss wave:bossPartisan ShallSpawn:True BossChance:25");
+        f.Poll();
+        Assert.Equal("Planned", f.Reader.Current.Bosses["bossPartisan"].Status);
+    }
+
+    [Fact]
+    public void BlocksReachEveryRoleFamilyWithoutCreatingLifeInstances()
+    {
+        using var f = new LogFixture();
+        f.Start();
+        string[] roles = ["assaultGroup", "exUsecFree", "pmcBot", "infectedScreamer", "infectedTagilla",
+            "shooterBTR", "followerSanitar", "blackDivision"];
+        foreach (string role in roles)
+            f.Append("09:00:01.000", $"Bot role:{role} not spawned cause blocked");
+        f.Poll();
+        var raid = f.Reader.Current;
+        BossState[] states = [raid.Scavs, raid.SpecialAis["exUsec"], raid.SpecialAis["pmcBot"],
+            raid.InfectedScreamer, raid.InfectedTagilla, raid.Btr!, raid.Followers["followerSanitar"]];
+        Assert.All(states, state =>
+        {
+            Assert.Equal("Blocked", state.Status);
+            Assert.Empty(state.LifeInstances);
+        });
+        Assert.Contains("blackDivision", raid.OtherBlockedRoles!);
+
+        foreach (string role in roles)
+            f.Append("09:00:02.000", $"Bot activate id:4 role:{role} profileId:{role}");
+        f.Append("09:00:03.000", "Bot role:assault not spawned cause blocked");
+        f.Append("09:00:03.001", "Bot role:blackDivision not spawned cause blocked");
+        f.Poll();
+        raid = f.Reader.Current;
+        Assert.Empty(raid.OtherBlockedRoles!);
+        Assert.Equal("Confirmed", raid.Scavs.Status);
+        Assert.Single(raid.Scavs.LifeInstances);
+        Assert.Equal("Confirmed", raid.SpecialAis["exUsec"].Status);
+        Assert.Equal("Confirmed", raid.Btr!.Status);
+    }
+
+    [Fact]
+    public void PmcBlockRetiresOneMatchingPlanWithoutRemovingActivatedBots()
+    {
+        using var f = new LogFixture();
+        f.Start();
+        f.Append("09:00:01.000", "Init Boss wave:pmcBEAR ShallSpawn:True BossChance:100");
+        f.Append("09:00:01.001", "Init Boss wave:pmcUSEC ShallSpawn:True BossChance:100");
+        File.AppendAllText(f.Application, LogFixture.Line("09:00:02.000", "application|GameStarted:0"));
+        f.Append("09:00:03.000", "Init Boss wave:pmcBEAR ShallSpawn:True BossChance:50");
+        f.Append("09:00:04.000", "Bot role:pmcBEAR not spawned cause blocked");
+        f.Poll();
+        var bear = f.Reader.Current.Pmcs["pmcBEAR"];
+        Assert.Equal(1, bear.BlockedAdditionalWaves);
+        Assert.Equal(2, bear.PlannedWaves);
+        Assert.Equal(1, bear.RemainingPlans);
+        Assert.False(PmcCardSummary.From(f.Reader.Current).AdditionalSpawnPlanned);
+        Assert.Equal("Planned", bear.Status);
+        f.Append("09:00:05.000", "Bot role:pmcBEAR not spawned cause blocked");
+        f.Poll();
+        Assert.Equal("Blocked", f.Reader.Current.Pmcs["pmcBEAR"].Status);
+        Assert.Equal("Planned", f.Reader.Current.Pmcs["pmcUSEC"].Status);
+        f.Append("09:00:06.000", "Bot activate id:3 role:pmcBEAR profileId:bear");
+        f.Append("09:00:07.000", "Bot role:pmcBEAR not spawned cause blocked");
+        f.Poll();
+        bear = f.Reader.Current.Pmcs["pmcBEAR"];
+        Assert.Equal("Confirmed", bear.Status);
+        Assert.Single(bear.LifeInstances);
+        Assert.Equal(3, bear.BlockedSpawns);
+        Assert.Equal(0, bear.RemainingPlans);
+    }
+
+    [Theory]
     [InlineData("exUsec", "exUsec")]
     [InlineData("exUsecFree", "exUsec")]
     [InlineData("pmcBot", "pmcBot")]

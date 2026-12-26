@@ -1,10 +1,11 @@
-Tarkov Boss Monitor 1.1.3 Quick Guide
+Tarkov Boss Monitor 1.1.4 Quick Guide
 
-1. Run TarkovBossMonitor-Setup-1.1.3-win-x64.exe.
+1. Run TarkovBossMonitor-Setup-1.1.4-win-x64.exe.
 2. Confirm the detected game folder, or select the folder containing EscapeFromTarkov.exe and Logging.config.
 3. Save the bosses to monitor for each map and enter a raid. The map is detected automatically.
 
 “Planned” only means ShallSpawn:True was found in the log. “Confirmed” means an actual boss activation record was detected.
+“Spawn blocked” means the game prevented a spawn. The winter card for Santa appears under Events on the left when the log records a spawn decision or activation.
 The first zone and coordinates are not the current position. Survival status may not be available.
 
 Setup creates a TarkovBossMonitor-LogCleanup scheduled task. It runs daily at 04:00 and removes logs older than seven days. Logs in use, the newest session, and locked files are protected.

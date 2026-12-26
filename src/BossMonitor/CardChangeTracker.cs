@@ -46,6 +46,7 @@ internal sealed class CardChangeTracker
         yield return (PmcCardSummary.CardKey, new(pmc.Count, pmc.Dead, pmc.PlannedWaves));
         foreach(var (role,state) in raid.SpecialAis)yield return ($"special:{role}",Of(state));
         yield return ("scavs",Of(raid.Scavs));
+        if (raid.Gifter != null) yield return ("event:gifter", Of(raid.Gifter));
         yield return ("event:infectedScreamer",Of(raid.InfectedScreamer));
         yield return ("event:infectedTagilla",Of(raid.InfectedTagilla));
     }

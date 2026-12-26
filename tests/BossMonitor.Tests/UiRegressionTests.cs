@@ -120,7 +120,7 @@ public class UiRegressionTests
             try
             {
                 Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE",language);
-                var (window,_)=CreateRenderer("Shoreline","selected");
+                var (window,_)=CreateRenderer("Shoreline","selected", halloweenEnabled: true);
                 var settings=Field<AppSettings>(window,"settings");
                 settings.Maps["Shoreline"].Roles=["bossSanitar","bossKnight","bossTagilla"];
                 var raid=new RaidState {Map="Shoreline",Key="detailed-cards"};
@@ -142,6 +142,10 @@ public class UiRegressionTests
                 Assert.Contains(I18n.T("스폰 예정 없음","未计划刷新"),Text(events));
                 Assert.Equal(0.8,bosses.Children.OfType<Border>().Single(card=>Text(card).Contains(Catalog.BossName("bossTagilla",settings))).Opacity);
                 Assert.Equal(0.8,bosses.Children.OfType<Border>().Single(card=>Text(card).Contains(Catalog.BossName("bossKnight",settings))).Opacity);
+                raid.Bosses["bossKnight"].Status = "Blocked";
+                Render(window, raid);
+                Assert.Contains(I18n.T("스폰 차단", "刷新被阻止"), Text(bosses));
+                Assert.Contains($"{I18n.T("스폰 확률","刷新概率")} 23%", Text(bosses));
                 raid.Bosses["bossKnight"].Status="Confirmed";
                 raid.Bosses["bossKnight"].LifeInstances.Add(new());
                 raid.InfectedTagilla.Status="Confirmed";
@@ -159,7 +163,7 @@ public class UiRegressionTests
     {
         OnStaThread(() =>
         {
-            var (window,panel)=CreateRenderer("Lighthouse","all");
+            var (window,panel)=CreateRenderer("Lighthouse","all", halloweenEnabled: true);
             using var source = new HwndSource(new HwndSourceParameters("Card highlight test")
             {
                 Width = 760,
@@ -239,7 +243,7 @@ public class UiRegressionTests
             try
             {
                 Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
-                var (window, panel) = CreateRenderer(map, filter);
+                var (window, panel) = CreateRenderer(map, filter, halloweenEnabled: true);
                 var raid = new RaidState { Map = map, Key = "fixture" };
                 raid.Pmcs["pmcBEAR"] = new()
                 {
@@ -282,12 +286,175 @@ public class UiRegressionTests
         });
     }
 
+    [Theory]
+    [InlineData("ko-KR")]
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    public void HalloweenDisabledHidesBothCardsAndEmptySection(string language)
+    {
+        OnStaThread(() =>
+        {
+            string? previous = Environment.GetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE");
+            try
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
+                var (window, _) = CreateRenderer("Shoreline", "all", halloweenEnabled: false);
+                var raid = new RaidState { Map = "Shoreline", Key = "fixture" };
+                raid.InfectedTagilla.Status = "Planned";
+                Render(window, raid);
+                Assert.Empty(Field<StackPanel>(window, "eventMobs").Children);
+                raid.InfectedScreamer.Status = raid.InfectedTagilla.Status = "Confirmed";
+                raid.InfectedScreamer.LifeInstances.Add(new());
+                raid.InfectedTagilla.LifeInstances.Add(new());
+                foreach (bool ended in new[] { false, true })
+                {
+                    raid.Ended = ended;
+                    Render(window, raid);
+                    Assert.Empty(Field<StackPanel>(window, "eventMobs").Children);
+                    Assert.Equal(Visibility.Collapsed, Field<StackPanel>(window, "eventSection").Visibility);
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", previous);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("ko-KR", "스폰 차단")]
+    [InlineData("en-US", "Spawn blocked")]
+    [InlineData("zh-CN", "刷新被阻止")]
+    public void BlockedRolesRenderInTheirOwnSections(string language, string blocked)
+    {
+        OnStaThread(() =>
+        {
+            string? previous = Environment.GetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE");
+            try
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
+                var (window, ai) = CreateRenderer("Lighthouse", "all", halloweenEnabled: false);
+                var raid = new RaidState { Map = "Lighthouse", Key = "blocked" };
+                raid.Pmcs["pmcBEAR"] = new() { BlockedSpawns = 1 };
+                raid.Scavs.Status = "Blocked";
+                raid.Btr = new() { Status = "Blocked" };
+                raid.SpecialAis["pmcBot"] = new() { Role = "pmcBot", Status = "Blocked" };
+                raid.OtherBlockedRoles = ["fixtureRole", "blackDivision", "pmcBotBlackDiv", "PMCBOTBLACKDIVSEASON"];
+                raid.Bosses["bossSanitar"] = new() { Status = "Confirmed", LifeInstances = [new()] };
+                raid.Followers["followerSanitar"] = new() { Role = "followerSanitar", Status = "Blocked" };
+                Render(window, raid);
+                Assert.Contains($"BEAR · {blocked} × 1", Text(ai));
+                Assert.Equal(3, Text(ai).Count(label => label == blocked));
+                Assert.Equal($"fixtureRole · {blocked}", Assert.Single(Text(Field<StackPanel>(window, "eventMobs"))));
+                Assert.Contains(Text(Field<StackPanel>(window, "bosses")), t => t.Contains($"followerSanitar · {blocked}"));
+                Assert.DoesNotContain(I18n.T("첫 활성화", "首次激活"), string.Join(" ", Text(ai)));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", previous);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("ko-KR", "산타", "겨울")]
+    [InlineData("en-US", "Santa", "Winter")]
+    [InlineData("zh-CN", "圣诞老人", "冬季")]
+    public void SantaUsesWinterCardOnlyWhenEvidenceExists(string language, string name, string badge)
+    {
+        OnStaThread(() =>
+        {
+            string? previous = Environment.GetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE");
+            try
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
+                foreach (string theme in new[] { "light", "dark" })
+                {
+                    Theme.ApplyMode(theme);
+                    var (window, ai) = CreateRenderer("Shoreline", "all", halloweenEnabled: false, winterEnabled: true);
+                    var raid = new RaidState { Map = "Shoreline", Key = "winter" };
+                    var events = Field<StackPanel>(window, "eventMobs");
+                    Border Card() => Assert.Single(events.Children.OfType<Border>());
+                    raid.Gifter = new() { Role = "gifter", SpawnChance = 100 };
+                    Render(window, raid);
+                    Assert.Empty(events.Children);
+                    raid.Gifter.Status = "Planned";
+                    Render(window, raid);
+                    Assert.Equal(0.8, Card().Opacity);
+                    Assert.Contains(I18n.T("스폰 예정", "计划刷新"), Text(events));
+                    Assert.False(Card().HasAnimatedProperties);
+                    var resting = Card().BorderBrush.ToString();
+                    raid.Gifter.Status = "Blocked";
+                    Render(window, raid);
+                    Assert.Contains(I18n.T("스폰 차단", "刷新被阻止"), Text(events));
+                    raid.Gifter.Status = "Confirmed";
+                    raid.Gifter.At = new DateTime(2000, 1, 1, 1, 5, 9);
+                    raid.Gifter.LifeInstances.Add(new());
+                    Render(window, raid);
+                    Assert.Contains(name, Text(events));
+                    Assert.Contains(badge, Text(events));
+                    Assert.Contains($"{I18n.T("스폰 확률", "刷新概率")} 100%", Text(events));
+                    Assert.Contains($"{I18n.T("첫 활성화", "首次激活")} 01:05:09", Text(events));
+                    Assert.DoesNotContain(name, Text(ai));
+                    Assert.DoesNotContain(name, Text(Field<StackPanel>(window, "bosses")));
+                    Assert.Same(Portraits.ForRole("gifter"), CardPortrait(Card()).Source);
+                    Assert.NotSame(Portraits.ForRole("custom-boss"), CardPortrait(Card()).Source);
+                    Assert.Equal(1, Card().Opacity);
+                    Assert.NotEqual(resting, Card().BorderBrush.ToString());
+                    raid.Ended = true;
+                    Render(window, raid);
+                    Assert.Equal(resting, Card().BorderBrush.ToString());
+                    Assert.False(Card().HasAnimatedProperties);
+                    Assert.Contains(Text(events), t => t.Contains(I18n.T("종료 시 사망 미확인", "结束时未确认死亡")));
+                    var (disabled, _) = CreateRenderer("Shoreline", "all", halloweenEnabled: true, winterEnabled: false);
+                    Render(disabled, raid);
+                    var labels = Text(Field<StackPanel>(disabled, "eventMobs")).ToList();
+                    Assert.DoesNotContain(name, labels);
+                    Assert.Contains(I18n.T("할로윈", "万圣节"), labels);
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", previous);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("all")]
+    [InlineData("selected")]
+    public void BlackDivisionStaysHiddenWithoutChangingTrackedRoles(string mode)
+    {
+        OnStaThread(() =>
+        {
+            var (window, _) = CreateRenderer("Shoreline", mode);
+            var settings = Field<AppSettings>(window, "settings");
+            settings.Maps["Shoreline"].Roles = ["bossBully", "pmcBotBlackDivSeason"];
+            var raid = new RaidState { Map = "Shoreline", Key = "hidden" };
+            raid.Bosses["pmcBotBlackDivSeason"] = new() { Status = "Planned" };
+            raid.OtherBlockedRoles = ["pmcBotBlackDiv", "blackDivision"];
+            raid.Followers["bossBullyBlackDiv"] = new() { Role = "bossBullyBlackDiv", Status = "Blocked" };
+            Render(window, raid);
+            Assert.Equal(Visibility.Collapsed, Field<StackPanel>(window, "eventSection").Visibility);
+            var bosses = Field<StackPanel>(window, "bosses");
+            if (mode == "all") Assert.Empty(bosses.Children.OfType<Border>());
+            raid.Bosses["bossBully"] = new() { Role = "bossBully", Status = "Confirmed", LifeInstances = [new()] };
+            raid.Followers["followerBullyBlackDiv"] = new() { Role = "followerBullyBlackDiv", Status = "Confirmed", LifeInstances = [new()] };
+            Render(window, raid);
+            Assert.Single(bosses.Children.OfType<Border>());
+            Assert.DoesNotContain(Text(bosses), t => t.Contains("BlackDiv", StringComparison.OrdinalIgnoreCase) ||
+                t.Contains(I18n.T("쫄", "随从")));
+            Assert.Single(raid.Followers["followerBullyBlackDiv"].LifeInstances);
+            Assert.Contains("pmcBotBlackDivSeason", settings.Maps["Shoreline"].Roles);
+        });
+    }
+
     [Fact]
     public void MainRenderShowsNewInfectedCountsWithoutReplacingSpecialAi()
     {
         OnStaThread(() =>
         {
-            var (window, panel) = CreateRenderer("Lighthouse", "all");
+            var (window, panel) = CreateRenderer("Lighthouse", "all", halloweenEnabled: true);
             var raid = new RaidState { Map = "Lighthouse", Key = "fixture" };
             Render(window, raid);
             var events = Field<StackPanel>(window, "eventMobs");
@@ -352,7 +519,7 @@ public class UiRegressionTests
             try
             {
                 Environment.SetEnvironmentVariable("TARKOV_BOSS_MONITOR_LANGUAGE", language);
-                var (window, panel) = CreateRenderer("factory4_day", "all");
+                var (window, panel) = CreateRenderer("factory4_day", "all", halloweenEnabled: true);
                 var raid = new RaidState { Map = "factory4_day", Key = "eventBoss" };
                 var events = Field<StackPanel>(window, "eventMobs");
                 string name = I18n.T("감염된 타길라", "感染版塔吉拉");
@@ -518,7 +685,7 @@ public class UiRegressionTests
         {
             const string map = "Lighthouse";
             Theme.ApplyMode(theme);
-            var (window, ai) = CreateRenderer(map, "selected");
+            var (window, ai) = CreateRenderer(map, "selected", halloweenEnabled: true);
             var settings = Field<AppSettings>(window, "settings");
             settings.Maps[map].Roles = ["sectantPriest", "bossKnight", "bossPartisan"];
             var raid = new RaidState { Map = map, Key = "unconfirmed", Ended = ended };
@@ -680,7 +847,7 @@ public class UiRegressionTests
         {
             var app = new Application();
             Theme.Apply(app);
-            var (window, ai) = CreateRenderer("factory4_day", "selected");
+            var (window, ai) = CreateRenderer("factory4_day", "selected", halloweenEnabled: true);
             var settings = Field<AppSettings>(window, "settings");
             settings.Maps["factory4_day"].Roles = ["bossTagilla", "bossCustom"];
             settings.CustomRoles["bossCustom"] = "Custom";
@@ -757,7 +924,8 @@ public class UiRegressionTests
         throw new InvalidOperationException("카드에서 초상화를 찾지 못했습니다.");
     }
 
-    private static (MainWindow Window, StackPanel Panel) CreateRenderer(string map, string filter)
+    private static (MainWindow Window, StackPanel Panel) CreateRenderer(string map, string filter, bool halloweenEnabled = MainWindow.HalloweenEnabledByDefault,
+        bool winterEnabled = MainWindow.WinterEnabledByDefault)
     {
         // Bypass only application startup (tray icon, settings writes, timers).
         // Execute the actual top-level Render method, including section ordering
@@ -769,6 +937,8 @@ public class UiRegressionTests
         Set("settings", settings); Set("pmcs", panel); Set("bosses", new StackPanel());
         Set("waiting", new StackPanel()); Set("raidColumns", new Grid());
         Set("loggingGuide", MainWindow.CreateLoggingGuide());
+        Set("halloweenEnabled", halloweenEnabled);
+        Set("winterEnabled", winterEnabled);
         Set("eventMobs", new StackPanel()); Set("eventSection", new StackPanel());
         Set("map", new TextBlock()); Set("raidLabel", new TextBlock());
         Set("playerKillsCaption", new TextBlock()); Set("playerKills", new TextBlock()); Set("killsBadge", new Border());

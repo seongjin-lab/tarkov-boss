@@ -8,6 +8,10 @@ public class MainWindow : Window
 {
     private const double DefaultWindowWidth=900,DefaultWindowHeight=700;
     private const string PmcTitle = "AI PMC";
+    internal const bool WinterEnabledByDefault = true;
+    private readonly bool winterEnabled = WinterEnabledByDefault;
+    internal const bool HalloweenEnabledByDefault = false;
+    private readonly bool halloweenEnabled = HalloweenEnabledByDefault;
     private const string ScourgeRole = "bossScourgeEventLab";
     private const string SupportPageUrl = "https://buymeacoffee.com/wjdtjdwls9p";
     private static readonly TimeSpan EndedRaidDisplayTime=TimeSpan.FromMinutes(10);
@@ -361,15 +365,15 @@ public class MainWindow : Window
     private static bool IsInactiveCard(string status,List<BossInstance> instances)=>instances.Count>0
         ? instances.All(i=>i.LifeStatus=="DeadConfirmed" && i.DiedAt!=null)
         : status!="Confirmed";
-    private static Grid CardContent(UIElement content, string portrait, bool halloween = false)
+    private static Grid CardContent(UIElement content, string portrait, EventPalette? palette = null)
     {
         var image = new Image { Source = Portraits.ForRole(portrait), Width = 48, Height = 48, IsHitTestVisible = false };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
         var well = new Border
         {
             Child = image, Padding = new Thickness(3), Margin = new Thickness(10, 10, 0, 10),
-            BorderBrush = halloween ? Theme.Color("#785240") : Theme.Line, BorderThickness = new Thickness(1),
-            Background = halloween ? Theme.Color("#312521") : Theme.PortraitWell,
+            BorderBrush = palette?.PortraitBorder ?? Theme.Line, BorderThickness = new Thickness(1),
+            Background = palette?.PortraitBackground ?? Theme.PortraitWell,
             VerticalAlignment = VerticalAlignment.Top
         };
         var layout = new Grid();
@@ -465,11 +469,11 @@ public class MainWindow : Window
 
     private static string StatusCount(string status, int count) => $"{status} {count}{I18n.T("명", "个")}";
 
-    private static void AddLifeSummary(StackPanel content, int alive, int dead, bool ended, bool halloween = false)
+    private static void AddLifeSummary(StackPanel content, int alive, int dead, bool ended, EventPalette? palette = null)
     {
-        Brush muted = halloween ? Theme.Color("#C4AFA5") : Theme.Muted;
-        Brush living = halloween ? Theme.Color("#FFD09B") : Theme.Green;
-        Brush death = halloween ? Theme.Color("#F3A195") : Theme.Death;
+        Brush muted = palette?.Muted ?? Theme.Muted;
+        Brush living = palette?.Living ?? Theme.Green;
+        Brush death = palette?.Death ?? Theme.Death;
         AddStatusRow(content, 15, FontWeights.SemiBold,
             (StatusCount(SurvivalStatus(ended), alive), alive > 0 ? living : muted),
             (StatusCount(I18n.T("사망 확인", "已确认死亡"), dead), dead > 0 ? death : muted));
@@ -682,15 +686,23 @@ public class MainWindow : Window
             (cardChanges ??= new()).Observe(raid, DateTimeOffset.UtcNow);
         var filter=settings.Filter(raid.Map);
         var roles=filter.Mode=="selected"?filter.Roles:raid.Bosses.Keys.ToList();
+        if (filter.Mode == "all")
+            roles.AddRange(VisibleFollowers(raid).Where(f => f.Status == "Blocked").Select(f => Catalog.FollowerParent(f.Role)));
         if(filter.Mode=="off"||raid.Map=="")roles=[];
-        roles=roles.Distinct(StringComparer.OrdinalIgnoreCase)
+        roles=roles.Where(RoleVisibility.IsVisible).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(role=>StatusOrder(raid.Bosses.GetValueOrDefault(role)?.Status))
             .ThenBy(role=>Catalog.BossName(role,settings),StringComparer.CurrentCultureIgnoreCase).ToList();
         var btrLocation=BtrTracker.Estimate(raid,DateTime.Now);
         string signature=raid.Key+raid.Ended+filter.Mode+string.Join("|",roles.Select(r=>r+System.Text.Json.JsonSerializer.Serialize(raid.Bosses.GetValueOrDefault(r))))+System.Text.Json.JsonSerializer.Serialize(raid.Followers)+System.Text.Json.JsonSerializer.Serialize(raid.Pmcs)+System.Text.Json.JsonSerializer.Serialize(raid.SpecialAis)+System.Text.Json.JsonSerializer.Serialize(raid.Scavs)+System.Text.Json.JsonSerializer.Serialize(raid.Btr)+System.Text.Json.JsonSerializer.Serialize(raid.BtrReadyAt)+System.Text.Json.JsonSerializer.Serialize(raid.BtrTaxiAt)+btrLocation?.Key;
+        signature += System.Text.Json.JsonSerializer.Serialize(raid.OtherBlockedRoles);
+        if (winterEnabled)
+            signature += System.Text.Json.JsonSerializer.Serialize(raid.Gifter);
         // HALLOWEEN_EVENT_BEGIN
-        signature+=System.Text.Json.JsonSerializer.Serialize(raid.InfectedScreamer);
-        signature+=System.Text.Json.JsonSerializer.Serialize(raid.InfectedTagilla);
+        if (halloweenEnabled)
+        {
+            signature+=System.Text.Json.JsonSerializer.Serialize(raid.InfectedScreamer);
+            signature+=System.Text.Json.JsonSerializer.Serialize(raid.InfectedTagilla);
+        }
         // HALLOWEEN_EVENT_END
         bool animateWaiting = raid.Map == "" && SystemParameters.ClientAreaAnimation;
         if (raid.Map == "")
@@ -716,6 +728,9 @@ public class MainWindow : Window
         FitWindowToContent();
     }
 
+    private static IEnumerable<BossState> VisibleFollowers(RaidState raid) =>
+        raid.Followers.Values.Where(f => RoleVisibility.IsVisible(f.Role));
+
     private Border CreateBossCard(RaidState raid, string role)
     {
         var state=raid.Bosses.GetValueOrDefault(role)??new BossState {Role=role};
@@ -728,11 +743,14 @@ public class MainWindow : Window
             AddBossLifeSummary(content, state, raid.Ended);
         }
         else content.Children.Add(CompactLabel(Helpers.Status(state.Status)+(raid.Ended?I18n.T(" · 레이드 종료"," · 战局已结束"):""),15,accent));
+        foreach (var follower in VisibleFollowers(raid).Where(f => f.Status == "Blocked" &&
+            Catalog.FollowerParent(f.Role).Equals(role, StringComparison.OrdinalIgnoreCase)))
+            content.Children.Add(CompactLabel($"{I18n.T("쫄", "随从")} · {follower.Role} · {Helpers.Status("Blocked")}", 13, Theme.Muted));
         if(state.SpawnChance is int chance)content.Children.Add(CompactLabel($"{I18n.T("스폰 확률", "刷新概率")} {chance}%",13,Theme.Muted));
         if(state.At!=null)content.Children.Add(CompactLabel($"{I18n.T("기록", "记录")} {state.At:HH:mm:ss}",12,Theme.Muted));
         if(state.Status=="Confirmed")
         {
-            var followers=raid.Followers.Values.Where(f=>Catalog.FollowerParent(f.Role).Equals(role,StringComparison.OrdinalIgnoreCase)).SelectMany(f=>f.LifeInstances).ToList();
+            var followers=VisibleFollowers(raid).Where(f=>Catalog.FollowerParent(f.Role).Equals(role,StringComparison.OrdinalIgnoreCase)).SelectMany(f=>f.LifeInstances).ToList();
             if(followers.Count>0)
             {
                 int followerDead=followers.Count(i=>i.LifeStatus=="DeadConfirmed" && i.DiedAt!=null);
@@ -768,7 +786,7 @@ public class MainWindow : Window
         bool estimatedAlive = !raid.Ended && state.Status == "Confirmed" && state.Count > 0 && !inactive;
         return HighlightCard(MonitorCard(content, role, accent, inactive, estimatedAlive), $"boss:{role}");
     }
-    private static int StatusOrder(string? status)=>status switch {"Confirmed"=>0,"Planned"=>1,"NotPlanned"=>2,_=>3};
+    private static int StatusOrder(string? status)=>status switch {"Confirmed"=>0,"Planned"=>1,"Blocked" or "NotPlanned"=>2,_=>3};
     private void RenderPmcs(RaidState raid)
     {
         var pmc = PmcCardSummary.From(raid);
@@ -796,6 +814,11 @@ public class MainWindow : Window
             content.Children.Add(CompactLabel(status + ended, 15, accent));
         }
 
+        foreach (var faction in raid.Pmcs.Where(pair => pair.Value.BlockedSpawns > 0))
+        {
+            string name = faction.Key.Equals("pmcBEAR", StringComparison.OrdinalIgnoreCase) ? "BEAR" : "USEC";
+            content.Children.Add(CompactLabel($"{name} · {Helpers.Status("Blocked")} × {faction.Value.BlockedSpawns}", 13, Theme.Muted));
+        }
         bool additionalPlanned = !raid.Ended && pmc.AdditionalSpawnPlanned;
         if (additionalPlanned)
             content.Children.Add(CompactLabel(I18n.T("추가 스폰 예정", "追加刷新已计划"), 13, pmc.Count > 0 ? Theme.Amber : Theme.Muted));
@@ -844,9 +867,14 @@ public class MainWindow : Window
         string name=I18n.T("스캐브","Scav");
         var content=new StackPanel {Margin=new Thickness(14,8,14,7)};
         content.Children.Add(CompactLabel(name,18));
-        if(state.Count==0)content.Children.Add(CompactLabel(I18n.T("스폰 미확인","未检测到刷新"),14,Theme.Muted));
-        AddLifeSummary(content,alive,dead,raid.Ended);
-        if(state.At!=null)content.Children.Add(CompactLabel($"{I18n.T("첫 활성화","首次激活")} {state.At:HH:mm:ss}",12));
+        if (state.Status == "Blocked")
+            content.Children.Add(CompactLabel(Helpers.Status(state.Status), 14, Theme.Muted));
+        else
+        {
+            if(state.Count==0)content.Children.Add(CompactLabel(I18n.T("스폰 미확인","未检测到刷新"),14,Theme.Muted));
+            AddLifeSummary(content,alive,dead,raid.Ended);
+            if(state.At!=null)content.Children.Add(CompactLabel($"{I18n.T("첫 활성화","首次激活")} {state.At:HH:mm:ss}",12));
+        }
         pmcs.Children.Add(HighlightCard(MonitorCard(content, "scav", alive > 0 ? Theme.Green : Theme.Muted,
             IsInactiveCard(state.Status, state.LifeInstances), estimatedAlive: !raid.Ended && alive > 0), "scavs"));
     }
@@ -855,62 +883,111 @@ public class MainWindow : Window
         // All seasonal/event-only enemies belong in the left Events section below
         // bosses. Add future event mobs here, not to RenderPmcs/RenderSpecialAis.
         // Map eligibility belongs here; the shared card only renders life state.
-        if(!Catalog.CanonicalMapId(raid.Map).Equals("laboratory",StringComparison.OrdinalIgnoreCase))
-            RenderEventMobCard(raid,raid.InfectedScreamer,I18n.T("감염자","感染者"),"infectedScreamer",halloween:true);
-        // Show event bosses when a plan or an actual activation is recorded;
-        // their presence is evidence-based rather than a fixed map assumption.
-        if(raid.InfectedTagilla.Status!="Unknown" || raid.InfectedTagilla.Count>0)
-            RenderEventMobCard(raid,raid.InfectedTagilla,I18n.T("감염된 타길라","感染版塔吉拉"),"infectedTagilla",halloween:true);
+        if (halloweenEnabled)
+        {
+            if(!Catalog.CanonicalMapId(raid.Map).Equals("laboratory",StringComparison.OrdinalIgnoreCase))
+                RenderEventMobCard(raid,raid.InfectedScreamer,I18n.T("감염자","感染者"),"infectedScreamer", EventPalette.Halloween);
+            // Show event bosses when a plan or an actual activation is recorded;
+            // their presence is evidence-based rather than a fixed map assumption.
+            if(raid.InfectedTagilla.Status!="Unknown" || raid.InfectedTagilla.Count>0)
+                RenderEventMobCard(raid,raid.InfectedTagilla,I18n.T("감염된 타길라","感染版塔吉拉"),"infectedTagilla", EventPalette.Halloween);
+        }
+        if (winterEnabled && raid.Gifter is { } santa && (santa.Status != "Unknown" || santa.Count > 0))
+            RenderEventMobCard(raid, santa, I18n.T("산타", "圣诞老人"), "gifter", EventPalette.Winter);
+
+        if (raid.OtherBlockedRoles != null)
+        {
+            foreach (string role in raid.OtherBlockedRoles.Where(RoleVisibility.IsVisible))
+                eventMobs.Children.Add(CompactLabel($"{role} · {Helpers.Status("Blocked")}", 14, Theme.Muted));
+        }
         if (scourge != null)
             eventMobs.Children.Add(CreateBossCard(raid, scourge));
         eventSection.Visibility=eventMobs.Children.Count>0?Visibility.Visible:Visibility.Collapsed;
     }
-    private void RenderEventMobCard(RaidState raid,BossState state,string name,string portrait,bool halloween=false)
+    private void RenderEventMobCard(RaidState raid, BossState state, string name, string portrait, EventPalette? palette = null)
     {
-        int dead=state.LifeInstances.Count(i=>i.LifeStatus=="DeadConfirmed" && i.DiedAt!=null);
-        int alive=state.Count-dead;
-        Brush text=halloween?Theme.Color("#F3E4D7"):Theme.Text;
-        Brush muted=halloween?Theme.Color("#C4AFA5"):Theme.Muted;
-        var content=new StackPanel {Margin=new Thickness(14,8,14,7)};
-        if(halloween)
+        int dead = state.LifeInstances.Count(i => i.LifeStatus == "DeadConfirmed" && i.DiedAt != null);
+        int alive = state.Count - dead;
+        Brush text = palette?.Text ?? Theme.Text;
+        Brush muted = palette?.Muted ?? Theme.Muted;
+        var content = new StackPanel { Margin = new Thickness(14, 8, 14, 7) };
+        if (palette != null)
         {
-            var heading=new DockPanel {Margin=new Thickness(0,2,0,2)};
-            var pumpkin=new Image {Source=HalloweenPumpkin(),Width=30,Height=30,Margin=new Thickness(10,0,0,0),IsHitTestVisible=false};
-            DockPanel.SetDock(pumpkin,Dock.Right);heading.Children.Add(pumpkin);
-            var title=new WrapPanel();
-            title.Children.Add(CompactLabel(name,18,state.Count>0?Theme.Color("#FFBA79"):muted));
-            title.Children.Add(new Border {Background=Theme.Color("#493023"),CornerRadius=new CornerRadius(3),Padding=new Thickness(6,2,6,2),Margin=new Thickness(9,0,0,3),VerticalAlignment=VerticalAlignment.Center,
-                Child=new TextBlock {Text=I18n.T("할로윈","万圣节"),FontSize=11,Foreground=Theme.Color("#F2B177")}});
-            heading.Children.Add(title);content.Children.Add(heading);
+            var heading = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var icon = new Image
+            {
+                Source = palette == EventPalette.Winter ? WinterSnowflake() : HalloweenPumpkin(),
+                Width = 30, Height = 30, Margin = new Thickness(10, 0, 0, 0), IsHitTestVisible = false
+            };
+            DockPanel.SetDock(icon, Dock.Right);
+            heading.Children.Add(icon);
+            var title = new WrapPanel();
+            title.Children.Add(CompactLabel(name, 18, state.Count > 0 ? palette.Title : muted));
+            title.Children.Add(new Border
+            {
+                Background = palette.BadgeBackground, CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(9, 0, 0, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = palette.Label, FontSize = 11, Foreground = palette.BadgeText }
+            });
+            heading.Children.Add(title);
+            content.Children.Add(heading);
         }
-        else content.Children.Add(CompactLabel(name,18));
-        bool hasDecision=state.Status is "Planned" or "NotPlanned";
-        if(state.Count==0)content.Children.Add(CompactLabel(hasDecision?Helpers.Status(state.Status):I18n.T("스폰 미확인","未检测到刷新"),14,muted));
-        if(state.Count>0 || !hasDecision)
-        {
-            AddLifeSummary(content,alive,dead,raid.Ended,halloween);
-        }
-        if(state.SpawnChance is int chance)content.Children.Add(CompactLabel($"{I18n.T("스폰 확률","刷新概率")} {chance}%",13,muted));
-        if(state.At!=null)content.Children.Add(CompactLabel($"{(state.Count>0?I18n.T("첫 활성화","首次激活"):I18n.T("기록","记录"))} {state.At:HH:mm:ss}",12,text));
-        bool inactive=IsInactiveCard(state.Status,state.LifeInstances);
+        else content.Children.Add(CompactLabel(name, 18));
+
+        bool hasDecision = state.Status is "Planned" or "NotPlanned" or "Blocked";
+        if (state.Count == 0)
+            content.Children.Add(CompactLabel(hasDecision ? Helpers.Status(state.Status) : I18n.T("스폰 미확인", "未检测到刷新"), 14, muted));
+        if (state.Count > 0 || !hasDecision)
+            AddLifeSummary(content, alive, dead, raid.Ended, palette);
+        if (state.SpawnChance is int chance)
+            content.Children.Add(CompactLabel($"{I18n.T("스폰 확률", "刷新概率")} {chance}%", 13, muted));
+        if (state.At != null)
+            content.Children.Add(CompactLabel($"{(state.Count > 0 ? I18n.T("첫 활성화", "首次激活") : I18n.T("기록", "记录"))} {state.At:HH:mm:ss}", 12, text));
+
+        bool inactive = IsInactiveCard(state.Status, state.LifeInstances);
         bool estimatedAlive = !raid.Ended && alive > 0;
-        if (!halloween)
+        if (palette == null)
         {
             eventMobs.Children.Add(HighlightCard(MonitorCard(content, portrait, alive > 0 ? Theme.Green : Theme.Muted,
                 inactive, estimatedAlive), $"event:{state.Role}"));
             return;
         }
-        // Keep the Halloween palette local to the cards that opt in.
-        var surface=new Grid();
-        surface.Children.Add(new System.Windows.Shapes.Path {Data=Geometry.Parse("M 90,0 L 0,70 M 90,0 L 35,70 M 90,0 L 0,18 M 90,0 L 90,70 M 67,0 Q 67,17 90,19 M 43,0 Q 43,34 90,39 M 18,0 Q 18,52 90,60"),
-            Stroke=Theme.Color("#C18B64"),StrokeThickness=1,Opacity=0.13,Width=90,Height=70,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false});
-        surface.Children.Add(CardContent(content, portrait, halloween: true));
-        eventMobs.Children.Add(HighlightCard(new Border {Background=new LinearGradientBrush(
-                (Color)ColorConverter.ConvertFromString(estimatedAlive ? "#3D2A2B" : "#302027"),
-                (Color)ColorConverter.ConvertFromString(estimatedAlive ? "#292C2B" : "#1B2226"), 35),
-            BorderBrush=Theme.Color(estimatedAlive ? "#E3A15E" : "#9C5834"),BorderThickness=new Thickness(3,1,1,1),CornerRadius=new CornerRadius(3),Margin=new Thickness(0,0,0,8),Child=surface,
-            Opacity=inactive?InactiveCardOpacity:1},$"event:{state.Role}"));
+        var surface = new Grid();
+        surface.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(palette.CornerPath), Stroke = palette.CornerStroke, StrokeThickness = 1,
+            Opacity = 0.13, Width = 90, Height = 70, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
+        });
+        surface.Children.Add(CardContent(content, portrait, palette));
+        eventMobs.Children.Add(HighlightCard(new Border
+        {
+            Background = palette.Surface(estimatedAlive), BorderBrush = palette.Outline(estimatedAlive),
+            BorderThickness = new Thickness(3, 1, 1, 1), CornerRadius = new CornerRadius(3),
+            Margin = new Thickness(0, 0, 0, 8), Child = surface, Opacity = inactive ? InactiveCardOpacity : 1
+        }, $"event:{state.Role}"));
     }
+
+    private static ImageSource WinterSnowflake()
+    {
+        var drawing = new DrawingGroup();
+        var pen = new Pen(Theme.Color("#A8D9F4"), 1.9)
+        {
+            StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
+        };
+        drawing.Children.Add(new GeometryDrawing(Theme.Color("#6594B0"), pen,
+            Geometry.Parse("M0 -5L4.33 -2.5V2.5L0 5L-4.33 2.5V-2.5Z")));
+        for (int angle = 0; angle < 360; angle += 60)
+        {
+            var arm = Geometry.Parse("M0 -5V-14M-3.5 -10L0 -7 3.5 -10").Clone();
+            arm.Transform = new RotateTransform(angle);
+            drawing.Children.Add(new GeometryDrawing(null, pen, arm));
+        }
+        drawing.Freeze();
+        return new DrawingImage(drawing);
+    }
+
     private static ImageSource HalloweenPumpkin()
     {
         var drawing=new DrawingGroup();
@@ -923,7 +1000,7 @@ public class MainWindow : Window
     private void RenderSpecialAis(RaidState raid)
     {
         var roles=Catalog.SpecialAiRolesForMap(raid.Map)
-            .Concat(raid.SpecialAis.Where(s=>s.Value.Status=="Confirmed").Select(s=>s.Key))
+            .Concat(raid.SpecialAis.Where(s=>s.Value.Status is "Confirmed" or "Blocked").Select(s=>s.Key))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if(roles.Count==0)return;
         var states=roles
@@ -950,7 +1027,7 @@ public class MainWindow : Window
                     content.Children.Add(CompactLabel($"{I18n.T("최초 구역","首次区域")}: {zone} · {I18n.T("최초 좌표","首次坐标")}: {position}",12));
                 }
             }
-            else content.Children.Add(CompactLabel(I18n.T("스폰 미확인","未检测到刷新"),14,Theme.Muted));
+            else content.Children.Add(CompactLabel(state.Status == "Blocked" ? Helpers.Status(state.Status) : I18n.T("스폰 미확인","未检测到刷新"),14,Theme.Muted));
             pmcs.Children.Add(HighlightCard(MonitorCard(content, Catalog.CanonicalSpecialAiRole(state.Role),
                 confirmed && alive > 0 ? Theme.Green : Theme.Muted, IsInactiveCard(state.Status, state.LifeInstances),
                 estimatedAlive: !raid.Ended && confirmed && alive > 0), $"special:{state.Role}"));
@@ -968,9 +1045,15 @@ public class MainWindow : Window
     }
     private void RenderBtr(RaidState raid,BtrLocationEstimate? location)
     {
-        if(raid.Btr is not BossState state || state.Status!="Confirmed")return;
+        if (raid.Btr is not BossState state || state.Status is not ("Confirmed" or "Blocked")) return;
         var content=new StackPanel {Margin=new Thickness(14,8,14,7)};
         content.Children.Add(CompactLabel("BTR",18));
+        if (state.Status == "Blocked")
+        {
+            content.Children.Add(CompactLabel(Helpers.Status(state.Status), 14, Theme.Muted));
+            pmcs.Children.Add(MonitorCard(content, "btr", Theme.Muted, inactive: true));
+            return;
+        }
         content.Children.Add(CompactLabel(Helpers.Status(state.Status)+(raid.Ended?I18n.T(" · 레이드 종료"," · 战局已结束"):""),15,Theme.Green));
         if(location!=null)
         {

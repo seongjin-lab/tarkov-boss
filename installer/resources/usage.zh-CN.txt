@@ -1,10 +1,11 @@
-Tarkov Boss Monitor 1.1.3 使用说明
+Tarkov Boss Monitor 1.1.4 使用说明
 
-1. 运行 TarkovBossMonitor-Setup-1.1.3-win-x64.exe。
+1. 运行 TarkovBossMonitor-Setup-1.1.4-win-x64.exe。
 2. 确认自动找到的游戏文件夹，或手动选择包含 EscapeFromTarkov.exe 和 Logging.config 的文件夹。
 3. 保存各地图的首领监控设置并进入战局，地图会自动检测。
 
 “计划刷新”仅表示日志中出现 ShallSpawn:True；“已确认刷新”表示检测到首领实际激活记录。
+“刷新被阻止”表示游戏阻止了该次刷新。日志中出现圣诞老人的刷新判定或激活记录时，左侧活动区域会显示冬季卡片。
 首次区域和坐标并非当前位置，生存状态也可能无法确认。
 
 安装程序会创建 TarkovBossMonitor-LogCleanup 计划任务，每天 04:00 清理超过 7 天的日志。游戏运行期间、最新日志会话和被锁定的文件不会删除。

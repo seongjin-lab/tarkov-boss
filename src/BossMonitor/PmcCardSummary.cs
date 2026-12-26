@@ -26,7 +26,7 @@ internal sealed record PmcCardSummary(
                 impossible++;
         }
 
-        int plannedWaves = states.Sum(state => state.PlannedWaves);
+        int plannedWaves = states.Sum(state => state.RemainingPlans);
         // One faction's negative decision leaves the other faction unknown.
         string status = count > 0 ? "Confirmed"
             : plannedWaves > 0 ? "Planned"
@@ -34,8 +34,8 @@ internal sealed record PmcCardSummary(
             : "Unknown";
 
         return new(status, count, dead, impossible, plannedWaves,
-            states.Any(state => state.TotalWaves > 0),
-            states.Any(state => state.AdditionalPlannedWaves > 0),
+            states.Any(state => state.TotalWaves > 0 || state.BlockedSpawns > 0),
+            states.Any(state => state.AdditionalPlannedWaves > state.BlockedAdditionalWaves),
             states.Min(state => state.FirstSpawnedAt));
     }
 }

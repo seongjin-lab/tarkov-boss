@@ -94,6 +94,8 @@ public class SettingsView : UserControl
         foreach(string role in Catalog.Bosses.Keys.Concat(Settings.CustomRoles.Keys).Concat(observed.Where(r=>Catalog.IsBoss(r,Settings))).Concat(filter.Roles).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Equals("bossKilla",StringComparison.OrdinalIgnoreCase)?0:x.Equals("bossTagilla",StringComparison.OrdinalIgnoreCase)?1:filter.Roles.Contains(x,StringComparer.OrdinalIgnoreCase)?2:3).ThenBy(x=>Catalog.BossName(x,Settings)))
         {
             var box=new CheckBox {Content=Catalog.BossName(role,Settings),ToolTip=role,IsChecked=filter.Roles.Contains(role,StringComparer.OrdinalIgnoreCase),Padding=new Thickness(0),MinHeight=34,VerticalAlignment=VerticalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};checks.Add((role,box));
+            // Keep saved selections in checks even when a role is hidden.
+            if (!RoleVisibility.IsVisible(role)) continue;
             (role.Equals("bossScourgeEventLab",StringComparison.OrdinalIgnoreCase)?events:standard).Children.Add(box);
         }
         choices.Children.Add(new Border {Height=1,Background=Theme.Line,Margin=new Thickness(0,10,0,12)});

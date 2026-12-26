@@ -143,5 +143,5 @@ internal static class Helpers
         }
         catch{return I18n.T("정리 결과를 읽지 못했습니다.","无法读取清理结果。");}
     }
-    public static string Status(string code)=>code switch {"Confirmed"=>I18n.T("스폰 확인","已确认刷新"), "Planned"=>I18n.T("스폰 예정","计划刷新"), "NotPlanned"=>I18n.T("스폰 예정 없음","未计划刷新"),_=>I18n.T("확인 불가","无法确认")};
+    public static string Status(string code)=>code switch {"Confirmed"=>I18n.T("스폰 확인","已确认刷新"), "Planned"=>I18n.T("스폰 예정","计划刷新"), "Blocked"=>I18n.T("스폰 차단","刷新被阻止"), "NotPlanned"=>I18n.T("스폰 예정 없음","未计划刷新"),_=>I18n.T("확인 불가","无法确认")};
 }

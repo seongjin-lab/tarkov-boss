@@ -7,7 +7,7 @@ internal static class Portraits
     [
         "bossKilla", "bossTagilla", "bossBully", "bossKojaniy", "bossGluhar", "bossSanitar",
         "bossKnight", "followerBigPipe", "followerBirdEye", "bossZryachiy", "bossBoar", "bossKolontay",
-        "bossPartisan", "sectantPriest", "bossScourgeEventLab", "infectedScreamer", "infectedTagilla",
+        "bossPartisan", "sectantPriest", "bossScourgeEventLab", "infectedScreamer", "infectedTagilla", "gifter",
         "ai-pmc", "scav", "exUsec", "pmcBot", "btr", Fallback
     ];
     private static readonly Dictionary<string, BitmapImage> Images =

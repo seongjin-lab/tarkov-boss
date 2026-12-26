@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace BossMonitor.Core;
@@ -41,8 +42,16 @@ public class PmcState
     public DateTime? FirstSpawnedAt { get; set; }
     public List<BossInstance> LifeInstances { get; set; } = [];
     public int Count => LifeInstances.Count;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlockedSpawns { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlockedInitialWaves { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlockedAdditionalWaves { get; set; }
+    [JsonIgnore]
+    public int RemainingPlans => PlannedWaves - BlockedInitialWaves - BlockedAdditionalWaves;
     public int TotalWaves => PlannedWaves + NotPlannedWaves;
-    public string Status => Count > 0 ? "Confirmed" : PlannedWaves > 0 ? "Planned" : TotalWaves > 0 ? "NotPlanned" : "Unknown";
+    public string Status => Count > 0 ? "Confirmed" : RemainingPlans > 0 ? "Planned" : BlockedSpawns > 0 ? "Blocked" : TotalWaves > 0 ? "NotPlanned" : "Unknown";
 }
 public class RaidState
 {
@@ -61,11 +70,16 @@ public class RaidState
     public Dictionary<string,BossState> Followers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string,PmcState> Pmcs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string,BossState> SpecialAis { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HashSet<string>? OtherBlockedRoles { get; set; }
+    internal HashSet<string> OtherActivatedRoles { get; } = new(StringComparer.OrdinalIgnoreCase);
     public BossState Scavs { get; set; } = new() { Role="assault" };
     // HALLOWEEN_EVENT_BEGIN
     public BossState InfectedScreamer { get; set; } = new() { Role="infectedScreamer" };
     public BossState InfectedTagilla { get; set; } = new() { Role="infectedTagilla" };
     // HALLOWEEN_EVENT_END
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BossState? Gifter { get; set; }
     public BossState? Btr { get; set; }
     public List<DateTime> BtrReadyAt { get; set; } = [];
     public List<DateTime> BtrTaxiAt { get; set; } = [];
@@ -148,7 +162,7 @@ public class LogReader
                     }
                     bool timeOnly=hasCanonicalAiAndApplication && Regex.IsMatch(Path.GetFileName(file), @" output_\d+\.log$");
                     var ev=Parse(line,new(file,cursor.Line),timeOnly,cursor.LastTimestamp);
-                    if(ev!=null && seen.Add(ev.Key)) { events.Add(ev); changed=true; if(ev.Kind is "Active" or "Plan") ObservedRoles.Add(ev.Value); }
+                    if(ev!=null && seen.Add(ev.Key)) { events.Add(ev); changed=true; if(ev.Kind is "Active" or "Plan" or "Blocked") ObservedRoles.Add(ev.Value); }
                 }
                 // Ignore unbounded malformed lines, which must never exhaust memory.
                 if(cursor.Tail.Length>2_000_000) cursor.Tail="";
@@ -210,6 +224,12 @@ public class LogReader
             kind="Plan";value=m.Groups[1].Value;extra=m.Groups[2].Value;
             if(m.Groups[3].Success && int.TryParse(m.Groups[3].Value,CultureInfo.InvariantCulture,out int chance)) spawnChance=chance;
         }
+        else if (line.Contains("|aiData|Bot role:") &&
+            (m = Regex.Match(line, @"Bot role:(\w+) not spawned cause blocked\b")).Success)
+        {
+            kind = "Blocked";
+            value = m.Groups[1].Value;
+        }
         else if(line.Contains("|aiData|") && line.Contains("Bot activate") && (m=Regex.Match(line,@"\brole:(\w+)\b")).Success)
         {
             kind="Active";value=m.Groups[1].Value;
@@ -240,7 +260,7 @@ public class LogReader
         string key=$"{time:O}|{kind}|{value}|{extra}|{id}|{botId}|{spawnChance}";
         // Multiple PMC waves can have identical roles, chances, decisions, and timestamps.
         // Preserve each canonical log row so their wave counts are not collapsed.
-        if(kind=="Plan" && IsPmc(value)) key+=$"|{evidence.File}|{evidence.Line}";
+        if((kind is "Plan" or "Blocked") && IsPmc(value)) key+=$"|{evidence.File}|{evidence.Line}";
         // Keep death pairs in their original file; output can duplicate aiData records.
         if(kind is "Dispose" or "Died") key+=$"|{evidence.File}|{evidence.Line}";
         // PMC_DIFFICULTY_BEGIN: preserve separate profile and spawn rows for safe pairing.
@@ -249,6 +269,87 @@ public class LogReader
         return new(time,kind,value,extra,id,evidence,key,botId,spawnChance);
     }
     private static bool IsPmc(string role) => role.Equals("pmcBEAR",StringComparison.OrdinalIgnoreCase) || role.Equals("pmcUSEC",StringComparison.OrdinalIgnoreCase);
+    private static string[] WaveRoles(string role) =>
+        role.Equals("bossKnight", StringComparison.OrdinalIgnoreCase)
+            ? ["bossKnight", "followerBigPipe", "followerBirdEye"]
+            : [role];
+
+    private static void ApplyBlock(RaidState raid, LogEvent ev, AppSettings settings)
+    {
+        string role = ev.Value;
+        void Block(BossState state)
+        {
+            if (state.Status == "Confirmed") return;
+            state.Status = "Blocked";
+            state.At = ev.Time;
+        }
+
+        void BlockRole(Dictionary<string, BossState> states, string key)
+        {
+            if (!states.TryGetValue(key, out var state))
+                states[key] = state = new() { Role = key };
+            Block(state);
+        }
+
+        if (IsPmc(role))
+        {
+            if (!raid.Pmcs.TryGetValue(role, out var pmc))
+                raid.Pmcs[role] = pmc = new() { Role = role };
+            pmc.BlockedSpawns++;
+            // The message names a faction, not a wave ID. Retire at most one plan.
+            if (pmc.AdditionalPlannedWaves > pmc.BlockedAdditionalWaves)
+                pmc.BlockedAdditionalWaves++;
+            else if (pmc.InitialPlannedWaves > pmc.BlockedInitialWaves)
+                pmc.BlockedInitialWaves++;
+        }
+        else if (role.Equals("assault", StringComparison.OrdinalIgnoreCase) ||
+                 role.Equals("assaultGroup", StringComparison.OrdinalIgnoreCase))
+            Block(raid.Scavs);
+        else if (role.Equals("infectedScreamer", StringComparison.OrdinalIgnoreCase))
+            Block(raid.InfectedScreamer);
+        else if (role.Equals("infectedTagilla", StringComparison.OrdinalIgnoreCase))
+            Block(raid.InfectedTagilla);
+        else if (role.Equals("gifter", StringComparison.OrdinalIgnoreCase))
+            Block(raid.Gifter ??= new() { Role = "gifter" });
+        else if (role.Equals("shooterBTR", StringComparison.OrdinalIgnoreCase))
+            Block(raid.Btr ??= new() { Role = role });
+        else if (Catalog.IsSpecialAi(role))
+            BlockRole(raid.SpecialAis, Catalog.CanonicalSpecialAiRole(role));
+        else if (Catalog.FollowerParent(role) != "")
+            BlockRole(raid.Followers, role);
+        else if (Catalog.IsBoss(role, settings))
+        {
+            foreach (string member in WaveRoles(role))
+                BlockRole(raid.Bosses, member);
+        }
+        else if (!raid.OtherActivatedRoles.Contains(role))
+            (raid.OtherBlockedRoles ??= new(StringComparer.OrdinalIgnoreCase)).Add(role);
+    }
+
+    private static void ApplyEventSpawn(BossState state, LogEvent ev)
+    {
+        if (ev.Kind == "Plan")
+        {
+            state.SpawnChance = ev.SpawnChance;
+            if (state.Status != "Confirmed")
+            {
+                state.Status = ev.Extra == "True" ? "Planned" : "NotPlanned";
+                state.At = ev.Time;
+            }
+            return;
+        }
+
+        if (state.Status != "Confirmed")
+        {
+            state.At = ev.Time;
+            state.Position = ev.Extra;
+            state.Status = "Confirmed";
+        }
+        string profile = ev.Id == "" ? ev.Time.ToString("O") : ev.Id;
+        if (!state.LifeInstances.Any(i => i.Profile == profile))
+            state.LifeInstances.Add(new() { Profile = profile, BotId = ev.BotId, Position = ev.Extra, SpawnedAt = ev.Time });
+    }
+
     private static IEnumerable<BossInstance> LifeInstances(RaidState raid)
         => raid.Bosses.Values.SelectMany(b=>b.LifeInstances).Concat(raid.Followers.Values.SelectMany(f=>f.LifeInstances)).Concat(raid.Pmcs.Values.SelectMany(p=>p.LifeInstances))
             .Concat(raid.SpecialAis.Values.SelectMany(s=>s.LifeInstances))
@@ -257,6 +358,7 @@ public class LogReader
             .Concat(raid.InfectedScreamer.LifeInstances)
             .Concat(raid.InfectedTagilla.LifeInstances)
             // HALLOWEEN_EVENT_END
+            .Concat(raid.Gifter?.LifeInstances ?? [])
             .Concat(raid.Btr?.LifeInstances??[]);
     private List<RaidState> Rebuild(AppSettings settings)
     {
@@ -393,6 +495,13 @@ public class LogReader
                 }
                 continue;
             }
+            if (ev.Kind == "Blocked")
+            {
+                if (!current.Ended) ApplyBlock(current, ev, settings);
+                continue;
+            }
+            if (!current.Ended && ev.Kind is "Active" or "Plan")
+                current.OtherBlockedRoles?.Remove(ev.Value);
             if(IsPmc(ev.Value) && !current.Ended)
             {
                 if(!current.Pmcs.TryGetValue(ev.Value,out var pmc)) current.Pmcs[ev.Value]=pmc=new() {Role=ev.Value};
@@ -440,33 +549,25 @@ public class LogReader
                 }
                 continue;
             }
-            // HALLOWEEN_EVENT_BEGIN
-            if((ev.Value.Equals("infectedScreamer",StringComparison.OrdinalIgnoreCase) || ev.Value.Equals("infectedTagilla",StringComparison.OrdinalIgnoreCase)) && !current.Ended)
+            if (!current.Ended && ev.Kind is "Plan" or "Active")
             {
-                bool tagilla=ev.Value.Equals("infectedTagilla",StringComparison.OrdinalIgnoreCase);
-                var infected=tagilla?current.InfectedTagilla:current.InfectedScreamer;
-                // The boss has a single spawn decision. Screamer wave plans are
-                // not individual activations and must not inflate its count.
-                if(ev.Kind=="Plan" && tagilla)
+                BossState? eventMob = null;
+                if (ev.Value.Equals("gifter", StringComparison.OrdinalIgnoreCase))
+                    eventMob = current.Gifter ??= new() { Role = "gifter" };
+                else if (ev.Value.Equals("infectedTagilla", StringComparison.OrdinalIgnoreCase))
+                    eventMob = current.InfectedTagilla;
+                else if (ev.Value.Equals("infectedScreamer", StringComparison.OrdinalIgnoreCase))
                 {
-                    infected.SpawnChance=ev.SpawnChance;
-                    if(infected.Status!="Confirmed")
-                    {
-                        infected.Status=ev.Extra=="True"?"Planned":"NotPlanned";
-                        infected.At=ev.Time;
-                    }
+                    // Screamer plans describe waves, not individual spawns.
+                    if (ev.Kind == "Plan") continue;
+                    eventMob = current.InfectedScreamer;
                 }
-                else if(ev.Kind=="Active")
+                if (eventMob != null)
                 {
-                    if(infected.Status!="Confirmed") {infected.At=ev.Time;infected.Position=ev.Extra;}
-                    infected.Status="Confirmed";
-                    string instance=ev.Id==""?ev.Time.ToString("O"):ev.Id;
-                    if(!infected.LifeInstances.Any(i=>i.Profile==instance))
-                        infected.LifeInstances.Add(new() {Profile=instance,BotId=ev.BotId,Position=ev.Extra,SpawnedAt=ev.Time});
+                    ApplyEventSpawn(eventMob, ev);
+                    continue;
                 }
-                continue;
             }
-            // HALLOWEEN_EVENT_END
             if(ev.Value.Equals("shooterBTR",StringComparison.OrdinalIgnoreCase) && !current.Ended)
             {
                 if(ev.Kind=="Active")
@@ -507,22 +608,22 @@ public class LogReader
                 }
                 continue;
             }
-            if(!Catalog.IsBoss(ev.Value,settings) || current.Ended) continue;
-            if(ev.Kind=="Plan")
+            if (current.Ended) continue;
+            if (!Catalog.IsBoss(ev.Value, settings))
             {
-                // Big Pipe and Birdeye are emitted as Knight's escorts, so the game only
-                // writes one plan record for the whole Goons group.
-                string[] roles=ev.Value.Equals("bossKnight",StringComparison.OrdinalIgnoreCase)
-                    ? ["bossKnight","followerBigPipe","followerBirdEye"]
-                    : [ev.Value];
-                foreach(string role in roles)
+                if (ev.Kind == "Active") current.OtherActivatedRoles.Add(ev.Value);
+                continue;
+            }
+            if (ev.Kind == "Plan")
+            {
+                foreach (string role in WaveRoles(ev.Value))
                 {
-                    if(!current.Bosses.TryGetValue(role,out var planned)) current.Bosses[role]=planned=new() { Role=role };
-                    if(planned.Status!="Confirmed")
-                    {
-                        planned.Status=ev.Extra=="True"?"Planned":"NotPlanned";
-                        planned.At=ev.Time;planned.SpawnChance=ev.SpawnChance;
-                    }
+                    if (!current.Bosses.TryGetValue(role, out var planned))
+                        current.Bosses[role] = planned = new() { Role = role };
+                    if (planned.Status == "Confirmed") continue;
+                    planned.At = ev.Time;
+                    planned.Status = ev.Extra == "True" ? "Planned" : "NotPlanned";
+                    planned.SpawnChance = ev.SpawnChance;
                 }
                 continue;
             }
@@ -586,6 +687,11 @@ public class LogReader
         if(raid.Ended)
             foreach(var instance in raid.InfectedTagilla.LifeInstances.Where(i=>i.DiedAt==null)) instance.LifeStatus="DeathUnconfirmedAtEnd";
         // HALLOWEEN_EVENT_END
+        if (raid.Ended && raid.Gifter != null)
+        {
+            foreach (var instance in raid.Gifter.LifeInstances.Where(i => i.DiedAt == null))
+                instance.LifeStatus = "DeathUnconfirmedAtEnd";
+        }
         }
         return raids;
     }

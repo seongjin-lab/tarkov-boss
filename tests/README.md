@@ -19,7 +19,8 @@ dotnet test tests/BossMonitor.Tests/BossMonitor.Tests.csproj -c Release
 - `tests/fixtures/infected-tagilla-plan`: 1.3.0 공장 레이드의 감염된 타길라 판정(`ShallSpawn:False BossChance:6`)을 추린 최소 자료입니다. 원본 시각과 판정은 유지하고 레이드 ID와 애플리케이션 메시지의 부가 필드를 정리했습니다. 실제 활성화·사망은 아직 확보하지 못했으므로 가상 로그 테스트로 검증합니다.
 - `expected.json`: 보관한 **원본 로그**를 재생해 얻은 기대 상태입니다. 익명화 자료를 재생한 결과와 일치하는지 확인한 뒤 저장했습니다. 보스, PMC 난이도, 레이더, Scav, 최초 구역·좌표, 사망 좌표, 웨이브 수와 종료 상태 등을 비교합니다.
 - `ReaderRegressionTests.cs`: 실제 보관 자료에 없는 감염자·Impossible PMC·로그 조각·ID 재사용·줄 간격 경계·맵 이동 등의 사례를 가상 로그로 만듭니다. 실제 플레이 기록과 구분됩니다.
-- `UiRegressionTests.cs`: 한국어·영어·중국어에서 실제 `MainWindow.Render`를 실행해 로그·레이더 영역 유지, Labs의 Scav/감염자 숨김, Impossible 생존 수, 종료 문구 및 상태 변경 시 다시 그리기를 확인합니다. 이벤트 영역이 보스 아래에 배치되고 오른쪽 일반 AI 영역과 분리되는지, 상단 오른쪽 킬 수가 레이드 ID 없이도 갱신되는지도 검증합니다.
+- 시즌 카드 표시 여부는 `MainWindow.cs`의 `WinterEnabledByDefault`(기본 `true`)와 `HalloweenEnabledByDefault`(기본 `false`)를 각각 변경하고 다시 빌드합니다. 표시를 꺼도 로그 추적은 유지됩니다.
+- `UiRegressionTests.cs`: 한국어·영어·중국어에서 실제 `MainWindow.Render`를 실행해 로그·레이더 영역 유지, 할로윈 카드 표시 전환과 Labs의 Scav/감염자 숨김, Impossible 생존 수, 종료 문구 및 상태 변경 시 다시 그리기를 확인합니다. 겨울 카드와 할로윈 카드가 독립적으로 표시되는지도 확인합니다. 이벤트 영역이 보스 아래에 배치되고 오른쪽 일반 AI 영역과 분리되는지, 상단 오른쪽 킬 수가 레이드 ID 없이도 갱신되는지도 검증합니다.
 - `WindowPlacementTests.cs`: 양수·음수 좌표에 놓인 보조 모니터에서 창 크기가 커지는 경우와, 화면 밖 창을 다시 여는 경우를 가상 좌표로 확인합니다.
 
 WPF 테스트는 STA 스레드에서 실행합니다. 트레이·타이머·사용자 설정을 초기화하는 창 생성자는 우회하고, 렌더링에 필요한 WPF 컨트롤만 주입합니다. 실제 창을 띄우거나 게임 설정을 변경하지 않습니다. 실제 화면 배치나 게임 실행 중 동작을 직접 확인하는 테스트는 아닙니다. 언어 환경 변수가 프로세스 전체에 적용되므로 테스트 병렬 실행은 끕니다.
